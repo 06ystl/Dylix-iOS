@@ -1,0 +1,14 @@
+{
+  "version": "1.0.4",
+  "build": 255,
+  "files": {
+    "dylib": {
+      "name": "FLEX++-1.0.4-arm64-rootless.dylib",
+      "sha256": "54be3409a129b8d1d5d2b8930fcb946502ceb4378780d9c24ac7e9323757fba2"
+    },
+    "deb": {
+      "name": "com.pxx917144686.flex_1.0.4_iphoneos-arm64.deb",
+      "sha256": "0c7634e351c764a6e51e9013b3f730fec72cfdac2ab8f3bca0937960ffc0a839"
+    }
+  }
+}

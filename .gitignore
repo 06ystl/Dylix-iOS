@@ -1,0 +1,23 @@
+# Xcode / local build output
+/build/
+DerivedData/
+.cache/
+*.ipa
+*.xcarchive/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+**/xcuserdata/
+
+# macOS noise
+.DS_Store
+**/.DS_Store
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Locally supplied Apple SDK (not redistributed with this source tree)
+DylixResources/SDK/
+DylixResources/SDK.zip

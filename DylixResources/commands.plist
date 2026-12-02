@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>clang</key>
+	<array>
+		<string>clang.framework/clang</string>
+		<string>main</string>
+		<string></string>
+		<string>no</string>
+	</array>
+	<key>ld64.lld</key>
+	<array>
+		<string>lld.framework/lld</string>
+		<string>main</string>
+		<string></string>
+		<string>no</string>
+	</array>
+</dict>
+</plist>
