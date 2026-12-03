@@ -182,7 +182,7 @@ def build(platform, source=None, output=None):
         extra.append(obj)
     run([ar, 'rcs', output / 'libish_rootfs.a', *extra], env=env)
     libraries = [*LIBS, 'libish_rootfs.a']
-    manifest = {'source': 'https://github.com/Dylix/ish-arm64', 'revision': REVISION,
+    manifest = {'source': 'https://github.com/OpenMinis/ish-arm64', 'revision': REVISION,
         'platform': sdk, 'architecture': 'arm64', 'guest': 'aarch64-linux', 'engine': 'asbestos',
         'jit': True, 'jitEmit': False, 'target': target, 'sourceDigest': source_digest(source),
         'libraries': {n: hashlib.sha256((output/n).read_bytes()).hexdigest() for n in libraries}}

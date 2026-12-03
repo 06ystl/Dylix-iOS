@@ -1267,7 +1267,7 @@ extension ConfigRegistry {
             userDefaultsKey: "launchScreen",
             cases: ["auto", "last", "new", "home"],
             valueLabels: ["auto": "Automatic", "last": "Last chat", "new": "New chat", "home": "Home"],
-            defaultIndex: 0
+            defaultIndex: 3
         ))
         // Global UI font scale (settings labels, list rows, etc.).
         // Backed by FontSettings.shared.appBaseScale — do NOT touch

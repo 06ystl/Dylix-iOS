@@ -367,8 +367,9 @@ struct ContentView: View {
     /// Controls sidebar visibility on iPad (automatic handles iPhone collapse).
     @State var columnVisibility: NavigationSplitViewVisibility = .automatic
 
-    /// Launch screen preference: 0=Auto, 1=Last Session, 2=New Chat.
-    @AppStorage("launchScreen") private var launchScreen: Int = 0
+    /// Launch screen preference: 0=Auto, 1=Last Session, 2=New Chat, 3=Home.
+    /// Keep this fallback aligned with AppearanceSettingsView and config schema.
+    @AppStorage("launchScreen") private var launchScreen: Int = 3
     /// FAB position preference: false = right (default), true = left.
     @AppStorage("fabOnLeft") var fabOnLeft = false
     /// Mirror of `SyncV2Bootstrap.isEnabled` so SwiftUI re-evaluates
