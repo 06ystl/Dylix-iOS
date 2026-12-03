@@ -1091,6 +1091,11 @@ extension DylixToolDefinitions {
         "read_context", "read_development_guide", "read_app_state",
         "read_file", "list_files", "read_attachment", "agent_skill_read",
         "list_projects", "select_project",
+        // Project build capability must be present on the first tool turn.
+        // These remain gated by hasProject / read-only mode in isAvailable;
+        // exposing schemas does not bypass build approval or project binding.
+        "read_project_config", "propose_build_settings", "build_project",
+        "list_builds", "read_diagnostics", "list_artifacts", "clean_builds",
     ]
 
     /// 按 context + 懒加载状态算出本轮要下发的 Dylix 定义表。

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 private let logger = AppLogger(category: "Backup")
@@ -130,6 +131,9 @@ actor BackupImporter {
         // anything is applied — a half-applied restore from a corrupt archive
         // is the worst possible outcome.
         progress?(AppLocalized("Opening package…"))
+        if isLegacyDylixBackup(packageURL) {
+            return try importLegacyDylixProjects(from: packageURL, options: options, progress: progress)
+        }
         let work = fm.temporaryDirectory
             .appendingPathComponent("dylixbak-import-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
@@ -275,11 +279,147 @@ actor BackupImporter {
     /// Read a package's manifest without importing — powers the "show the user
     /// what's in here before they commit" step of §8.1.
     func inspect(packageURL: URL) throws -> BackupManifest {
+        if isLegacyDylixBackup(packageURL) {
+            return try inspectLegacyDylixBackup(packageURL)
+        }
         let work = fm.temporaryDirectory
             .appendingPathComponent("dylixbak-peek-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
         let root = try unpack(packageURL, to: work)
         return try readManifest(at: root)
+    }
+
+    // MARK: - Legacy Dylix project backups
+
+    /// The original Dylix writer emits gzip+pax tar (optionally wrapped in
+    /// DYLB AK01 encryption), while OpenMinis-era backups are ZIP packages.
+    /// Route only the old container through DXBackup's hardened libarchive
+    /// inspector, then import the `projects` category into the current project
+    /// layout. Other legacy categories are intentionally not silently merged.
+    private func legacyDylixHeader(_ url: URL) -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 8)) ?? Data()
+    }
+
+    private func isLegacyDylixBackup(_ url: URL) -> Bool {
+        let header = legacyDylixHeader(url)
+        // DXBackup writes either gzip+pax tar or its versioned DYLB envelope.
+        return header.starts(with: [0x1f, 0x8b]) || header.starts(with: Array("DYLBAK01".utf8))
+    }
+
+    private func inspectLegacyDylixBackup(_ packageURL: URL) throws -> BackupManifest {
+        let header = legacyDylixHeader(packageURL)
+        let encrypted = header.starts(with: Array("DYLBAK01".utf8))
+        // The old encryption envelope does not expose its manifest before the
+        // password is supplied. Return a clearly limited project-only preview;
+        // the normal restore form will collect the passphrase before import.
+        if encrypted {
+            let encryption = BackupManifest.Encryption(
+                scheme: "legacy-dylixbak",
+                kdf: .init(alg: "legacy", mKib: nil, t: nil, p: nil, iterations: nil, salt: "legacy"),
+                verifier: "legacy")
+            return BackupManifest(
+                createdAt: Date(timeIntervalSince1970: 0),
+                app: .init(platform: "iOS", version: "Dylix legacy", build: "unknown"),
+                deviceName: "原版 Dylix 备份", backupId: UUID().uuidString,
+                categories: [BackupCategory.projects.rawValue: .init(entries: 0, bytes: 0, encrypted: true)],
+                limits: .unlimited, encryption: encryption, integrity: [:], manifestMac: nil)
+        }
+
+        var inspectionError: NSError?
+        guard let inspection = DXBackupInspect(packageURL, "", Progress(), &inspectionError),
+              let manifest = inspection["manifest"] as? [String: Any],
+              let treePath = inspection["tree"] as? String,
+              let legacyCategories = manifest["categories"] as? [String],
+              legacyCategories.contains("projects") else {
+            throw ImportError.unreadablePackage(inspectionError?.localizedDescription ??
+                                                "Legacy Dylix backup contains no project category.")
+        }
+        defer { try? fm.removeItem(at: URL(fileURLWithPath: treePath).deletingLastPathComponent()) }
+        let rows = manifest["files"] as? [[String: Any]] ?? []
+        let projectRows = rows.filter { $0["category"] as? String == "projects" }
+        let bytes = projectRows.reduce(Int64(0)) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) }
+        let created = (manifest["createdAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date(timeIntervalSince1970: 0)
+        return BackupManifest(
+            createdAt: created,
+            app: .init(platform: "iOS", version: "Dylix legacy", build: "unknown"),
+            deviceName: "原版 Dylix 备份",
+            backupId: String(describing: manifest["createdAt"] ?? UUID().uuidString),
+            categories: [BackupCategory.projects.rawValue: .init(entries: projectRows.count, bytes: bytes, encrypted: false)],
+            limits: .unlimited, encryption: nil, integrity: [:], manifestMac: nil)
+    }
+
+    private func importLegacyDylixProjects(from packageURL: URL,
+                                           options: Options,
+                                           progress: (@Sendable (String) -> Void)?) throws -> Report {
+        if let requested = options.categories, !requested.contains(.projects) {
+            throw ImportError.incompatibleFormat(found: "legacy dylixbak/1 (projects only)",
+                                                 supported: BackupFormat.current)
+        }
+        var inspectionError: NSError?
+        let inspection = DXBackupInspect(packageURL, options.passphrase ?? "", Progress(), &inspectionError)
+        guard let inspection,
+              let manifest = inspection["manifest"] as? [String: Any],
+              let treePath = inspection["tree"] as? String,
+              let rows = manifest["files"] as? [[String: Any]],
+              let categories = manifest["categories"] as? [String],
+              categories.contains("projects") else {
+            throw ImportError.unreadablePackage(inspectionError?.localizedDescription ??
+                                                "Legacy backup contains no restorable project category.")
+        }
+        let legacyRoot = URL(fileURLWithPath: treePath, isDirectory: true)
+        let staging = fm.temporaryDirectory.appendingPathComponent("dylix-legacy-projects-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? fm.removeItem(at: staging)
+            try? fm.removeItem(at: legacyRoot.deletingLastPathComponent())
+        }
+        let blobRoot = staging.appendingPathComponent("blobs", isDirectory: true)
+        try fm.createDirectory(at: blobRoot, withIntermediateDirectories: true)
+
+        var idByName: [String: String] = [:]
+        var entries: [BackupFileIndexEntry] = []
+        var stagedBytes: Int64 = 0
+        for row in rows where row["category"] as? String == "projects" {
+            guard let relative = row["path"] as? String,
+                  let expectedHash = row["sha256"] as? String,
+                  let expectedBytes = row["bytes"] as? NSNumber,
+                  relative.hasPrefix("Documents/Projects/") else { continue }
+            let parts = relative.split(separator: "/").map(String.init)
+            guard parts.count >= 4, parts.allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") }),
+                  DylixProjectStore.validLayoutName(parts[2]) else { continue }
+            let name = parts[2]
+            let id = idByName[name] ?? UUID().uuidString
+            idByName[name] = id
+            let source = parts.reduce(legacyRoot) { $0.appendingPathComponent($1) }
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
+            let data = try Data(contentsOf: source, options: [.mappedIfSafe])
+            guard Int64(data.count) == expectedBytes.int64Value,
+                  SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == expectedHash else {
+                throw ImportError.integrityFailed([relative])
+            }
+            let logical = (["projects", id, name] + Array(parts.dropFirst(3))).joined(separator: "/")
+            let blob = blobRoot.appendingPathComponent(String(expectedHash.prefix(2)), isDirectory: true)
+                .appendingPathComponent(expectedHash)
+            try fm.createDirectory(at: blob.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: blob.path) { try data.write(to: blob, options: .atomic) }
+            entries.append(.file(path: logical, size: Int64(data.count), sha256: expectedHash, category: .projects))
+            stagedBytes += Int64(data.count)
+            progress?("正在导入原版 Dylix 项目：\(name)")
+        }
+        guard !entries.isEmpty else {
+            throw ImportError.unreadablePackage("Legacy Dylix backup has no valid project source files.")
+        }
+        let categoryReport = try importProjects(root: staging, fileIndex: entries, category: .projects)
+        var report = Report(backupId: manifest["createdAt"].map { String(describing: $0) } ?? UUID().uuidString,
+                            sourcePlatform: "Dylix legacy")
+        report.categories = [categoryReport]
+        report.integrityChecked = entries.count
+        report.wasEncrypted = (inspection["encrypted"] as? NSNumber)?.boolValue ?? false
+        report.warnings = ["已按项目分类恢复原版 Dylix 备份；会话、供应商、技能等其他分类未导入。"]
+        logger.info("[Restore] legacy Dylix projects imported files=\(entries.count) bytes=\(stagedBytes)")
+        return report
     }
 
     // MARK: - Package opening

@@ -13,6 +13,9 @@
 // dependency-free path sanctioned by docs/backup-restore-design.md §5.2.
 #import <CommonCrypto/CommonKeyDerivation.h>
 
+// Legacy Dylix gzip-tar backup inspection/scheduling bridge.
+#import "DylixFeatures/Data/DXBackup.h"
+
 // iSH umbrella header (includes all necessary headers)
 #include "ish/ish.h"
 

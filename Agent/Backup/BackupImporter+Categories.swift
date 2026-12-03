@@ -139,7 +139,7 @@ extension BackupImporter {
         }
     }
 
-    private func importProjects(root: URL, fileIndex: [BackupFileIndexEntry], category: BackupCategory) throws -> CategoryReport {
+    func importProjects(root: URL, fileIndex: [BackupFileIndexEntry], category: BackupCategory) throws -> CategoryReport {
         let fm = FileManager.default
         let staging = DylixProjectStore.projectsURL.appendingPathComponent(".restore-" + UUID().uuidString)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
