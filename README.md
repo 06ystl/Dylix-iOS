@@ -34,7 +34,7 @@ Dylix 基于 [OpenMinis](https://github.com/OpenMinis/OpenMinis) 开发，并融
 
 ## 版本与平台
 
-- 当前源码版本：**1.0.0**
+- 当前源码版本：**1.0.1**
 - 平台：**iOS / iPadOS**
 - 项目地址：[yangokok886/Dylix-iOS](https://github.com/yangokok886/Dylix-iOS)
 
