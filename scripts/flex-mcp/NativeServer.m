@@ -10,11 +10,14 @@ int main(int argc, const char *argv[]) {
                 complete(@{@"imageBase64": @"aW1hZ2U=", @"mime": @"image/jpeg", @"windowBounds": @"{{0, 0}, {390, 844}}"}, nil);
             } else if ([operation isEqual:@"hit_test"]) {
                 complete(nil, @"fixture: no visible window");
+            } else if ([operation isEqual:@"sandbox_read"] && [arguments[@"path"] isEqual:@"large.txt"]) {
+                complete(@{@"text": [@"" stringByPaddingToLength:400000 withString:@"a" startingAtIndex:0]}, nil);
             } else {
                 complete(@{@"operation": operation, @"arguments": arguments}, nil);
             }
         }];
-        server.allowsControl = argc > 2 && !strcmp(argv[2], "control");
+        server.allowsControl = argc > 2 && strstr(argv[2], "control");
+        server.allowsAppDataRead = argc > 2 && strstr(argv[2], "data");
         NSError *error = nil;
         if (![server startAddress:@"127.0.0.1" port:argc > 1 ? atoi(argv[1]) : 18788 error:&error]) {
             fprintf(stderr, "%s\n", error.localizedDescription.UTF8String); return 1;

@@ -3,6 +3,7 @@ import contextlib
 import http.client
 import json
 import pathlib
+import re
 import socket
 import subprocess
 import tempfile
@@ -13,6 +14,10 @@ from urllib.parse import urlsplit
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / 'Plugins/FLEX'
 REMOTE = ROOT / 'DylixAI/ObjC/Remote'
+
+
+def tool_name(operation):
+    return operation if operation.startswith('flex_') else 'flex_' + operation
 
 
 class MCPTests(unittest.TestCase):
@@ -35,11 +40,12 @@ class MCPTests(unittest.TestCase):
         cls.temp.cleanup()
 
     @contextlib.contextmanager
-    def server(self, control=False):
+    def server(self, control=False, data_read=False):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        process = subprocess.Popen([str(self.binary), str(port), 'control' if control else 'read'], stdout=subprocess.PIPE, text=True)
+        mode = ('control,' if control else '') + ('data' if data_read else 'read')
+        process = subprocess.Popen([str(self.binary), str(port), mode], stdout=subprocess.PIPE, text=True)
         try:
             config = json.loads(process.stdout.readline())
             for _ in range(50):
@@ -81,7 +87,11 @@ class MCPTests(unittest.TestCase):
             status, body, _ = self.request(config, {'jsonrpc': '2.0', 'method': 'notifications/initialized'})
             self.assertEqual((status, body), (202, None))
             tools = self.rpc(config, 'tools/list')['result']['tools']
-            self.assertEqual(len({t['name'] for t in tools}), 11)
+            names = {t['name'] for t in tools}
+            self.assertEqual(len(names), 40)
+            runtime = (PLUGIN / 'FLEXDylixRuntime.m').read_text()
+            operations = set(re.findall(r'operation isEqual:@"([^"]+)"', runtime))
+            self.assertTrue({tool_name(operation) for operation in operations}.issubset(names))
             self.assertTrue(all(t['inputSchema']['additionalProperties'] is False for t in tools))
             result = self.rpc(config, 'tools/call', {'name': 'flex_current'})['result']
             self.assertEqual(json.loads(result['content'][0]['text'])['operation'], 'current')
@@ -111,6 +121,10 @@ class MCPTests(unittest.TestCase):
                 {'name': 'flex_hit_test', 'arguments': {'x': True, 'y': 2}},
                 {'name': 'flex_screen_elements', 'arguments': {'offset': 1.5}},
                 {'name': 'flex_current', 'arguments': {'unexpected': 1}},
+                {'name': 'flex_sandbox_read', 'arguments': {'path': 'log.txt', 'tail': 1}},
+                {'name': 'flex_select_row', 'arguments': {'id': 'row', 'section': 0}},
+                {'name': 'flex_set_network_recording', 'arguments': {'enabled': 'true'}},
+                {'name': 'flex_capture_screen', 'arguments': {'surface': 'other'}},
             ]:
                 self.assertEqual(self.rpc(config, 'tools/call', params)['error']['code'], -32602)
 
@@ -127,6 +141,46 @@ class MCPTests(unittest.TestCase):
             result = self.rpc(config, 'tools/call', {'name': 'flex_input_text', 'arguments': args})['result']
             self.assertFalse(result['isError'])
             self.assertEqual(json.loads(result['content'][0]['text'])['arguments'], args)
+
+    def test_new_tools_forward_native_arguments(self):
+        cases = {
+            'tool_catalog': {}, 'object_info': {'id': 'view'}, 'select_object': {'id': 'view'},
+            'class_search': {'query': 'UIView'}, 'class_info': {'name': 'UIView'},
+            'class_header': {'name': 'UIView', 'start_line': 1, 'line_count': 80},
+            'runtime_images': {'query': 'UIKit'}, 'network_list': {}, 'network_detail': {'id': 'request'},
+            'set_network_recording': {'enabled': True}, 'cookies_list': {},
+            'sandbox_list': {'path': 'Documents'},
+            'sandbox_read': {'path': 'Documents/log.txt', 'offset': 0, 'limit': 131072},
+            'defaults_keys': {}, 'defaults_get': {'key': 'fixture'}, 'keychain_list': {},
+            'set_view': {'id': 'view', 'hidden': False, 'alpha': .4}, 'undo': {},
+            'explorer_status': {}, 'show_explorer': {}, 'hide_explorer': {},
+            'open_tool': {'tool_id': 'extension.headers'}, 'navigate_back': {}, 'dismiss_tool': {},
+            'flex_ui_state': {}, 'select_row': {'id': 'row', 'section': 0, 'row': 1},
+            'set_search': {'query': 'UIView'}, 'flex_scroll': {'id': 'scroll', 'direction': 'down', 'pages': 1},
+        }
+        with self.server(control=True, data_read=True) as config:
+            for operation, arguments in cases.items():
+                with self.subTest(operation=operation):
+                    result = self.rpc(config, 'tools/call', {'name': tool_name(operation), 'arguments': arguments})['result']
+                    self.assertFalse(result['isError'])
+                    self.assertEqual(json.loads(result['content'][0]['text']), {'operation': operation, 'arguments': arguments})
+
+    def test_app_data_permission_and_large_file_result(self):
+        cases = {'network_detail': {'id': 'request'}, 'sandbox_read': {'path': 'log.txt'},
+                 'defaults_get': {'key': 'fixture'}, 'keychain_list': {}}
+        with self.server(control=True) as config:
+            caps = self.rpc(config, 'tools/call', {'name': 'flex_capabilities'})['result']
+            self.assertFalse(json.loads(caps['content'][0]['text'])['appDataReadEnabled'])
+            for operation, arguments in cases.items():
+                result = self.rpc(config, 'tools/call', {'name': 'flex_' + operation, 'arguments': arguments})['result']
+                self.assertTrue(result['isError'])
+                self.assertIn('允许读取应用数据', result['content'][0]['text'])
+        with self.server(data_read=True) as config:
+            for operation, arguments in cases.items():
+                self.assertFalse(self.rpc(config, 'tools/call', {'name': 'flex_' + operation, 'arguments': arguments})['result']['isError'])
+            self.assertTrue(self.rpc(config, 'tools/call', {'name': 'flex_set_view', 'arguments': {'id': 'view', 'hidden': True}})['result']['isError'])
+            result = self.rpc(config, 'tools/call', {'name': 'flex_sandbox_read', 'arguments': {'path': 'large.txt', 'limit': 524288}})['result']
+            self.assertEqual(len(json.loads(result['content'][0]['text'])['text']), 400000)
 
 
 if __name__ == '__main__':

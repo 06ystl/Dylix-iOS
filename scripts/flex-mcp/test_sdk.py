@@ -15,14 +15,14 @@ async def main():
     MCPTests.setUpClass()
     fixture = MCPTests()
     try:
-        with fixture.server(control=True) as config:
+        with fixture.server(control=True, data_read=True) as config:
             async with httpx.AsyncClient(headers={'Authorization': 'Bearer ' + config['token']}) as http:
                 async with streamable_http_client(config['url'], http_client=http) as (read, write, _):
                     async with ClientSession(read, write) as session:
                         initialized = await session.initialize()
                         assert initialized.serverInfo.name == 'FLEX MCP'
                         tools = await session.list_tools()
-                        assert len(tools.tools) == 11
+                        assert len(tools.tools) == 40
                         current = await session.call_tool('flex_current', {})
                         assert not current.isError
                         assert json.loads(current.content[0].text)['operation'] == 'current'
@@ -30,7 +30,16 @@ async def main():
                         assert image.content[0].type == 'image'
                         gesture = await session.call_tool('flex_gesture', {'kind': 'tap', 'x': 10, 'y': 20})
                         assert not gesture.isError
-                        print('Official MCP SDK: initialize, tools/list, read, image and control passed')
+                        for name, args in [
+                            ('flex_class_header', {'name': 'UIView', 'line_count': 100}),
+                            ('flex_network_detail', {'id': 'request'}),
+                            ('flex_open_tool', {'tool_id': 'extension.headers'}),
+                            ('flex_set_view', {'id': 'view', 'alpha': .5}),
+                        ]:
+                            assert not (await session.call_tool(name, args)).isError
+                        large = await session.call_tool('flex_sandbox_read', {'path': 'large.txt', 'limit': 524288})
+                        assert len(json.loads(large.content[0].text)['text']) == 400000
+                        print('Official MCP SDK: 40 tools, runtime/data/navigation calls and large file response passed')
     finally:
         MCPTests.tearDownClass()
 

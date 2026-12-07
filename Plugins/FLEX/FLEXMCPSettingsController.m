@@ -2,8 +2,26 @@
 #import "FLEXMCPServer.h"
 #import "FLEXDylixRuntime.h"
 #import "FLEXManager.h"
+#import "FLEXManager+Private.h"
+#import "FLEXUtility.h"
 #import <ifaddrs.h>
 #import <arpa/inet.h>
+
+static UIViewController *ExplorerController(void) {
+    FLEXManager *manager = FLEXManager.sharedManager;
+    if (manager.isHidden) return nil;
+    UIViewController *controller = [FLEXUtility topViewControllerInWindow:manager.explorerWindow];
+    return [controller isKindOfClass:UINavigationController.class] ? ((UINavigationController *)controller).visibleViewController : controller;
+}
+
+static NSDictionary *ExplorerStatus(BOOL navigating) {
+    FLEXManager *manager = FLEXManager.sharedManager;
+    BOOL visible = !manager.isHidden;
+    UIViewController *controller = ExplorerController();
+    return @{@"flexVisible": @(visible), @"targetReady": @(!visible && !navigating),
+             @"uiTransitioning": @(navigating), @"controller": controller ? NSStringFromClass(controller.class) : @"",
+             @"canGoBack": @(controller.navigationController.viewControllers.count > 1)};
+}
 
 @interface FLEXMCPSettingsController ()
 @property (nonatomic) FLEXMCPServer *server;
@@ -18,9 +36,42 @@
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         FLEXDylixRuntime *runtime = [FLEXDylixRuntime new];
+        __block BOOL navigating = NO;
+        __block NSUInteger navigationGeneration = 0;
         server = [[FLEXMCPServer alloc] initWithExecutor:^(NSString *operation, NSDictionary *arguments, FLEXMCPCompletion complete) {
             if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
                 complete(nil, @"请将目标 App 保持在前台并解锁设备"); return;
+            }
+            if ([operation isEqual:@"explorer_status"]) { complete(ExplorerStatus(navigating), nil); return; }
+            if (navigating) { complete(nil, @"FLEX 页面正在切换，请稍后重新读取 explorer_status"); return; }
+            FLEXManager *manager = FLEXManager.sharedManager;
+            if ([operation isEqual:@"show_explorer"] || [operation isEqual:@"hide_explorer"]) {
+                if ([operation isEqual:@"show_explorer"]) [manager showExplorer]; else [manager hideExplorer];
+                complete(ExplorerStatus(NO), nil); return;
+            }
+            if ([operation isEqual:@"open_tool"] || [operation isEqual:@"navigate_back"] || [operation isEqual:@"dismiss_tool"]) {
+                UIViewController *visible = ExplorerController();
+                if ([visible isKindOfClass:UIAlertController.class]) { complete(nil, @"请先人工处理当前 FLEX 弹窗"); return; }
+                if ([operation isEqual:@"navigate_back"]) {
+                    if (visible.navigationController.viewControllers.count < 2) { complete(nil, @"当前 FLEX 页没有可以返回的上一页"); return; }
+                    [visible.navigationController popViewControllerAnimated:NO];
+                    complete(ExplorerStatus(NO), nil); return;
+                }
+                NSString *error = nil;
+                UIViewController *tool = [operation isEqual:@"open_tool"] ? [runtime controllerForTool:arguments[@"tool_id"] error:&error] : nil;
+                if ([operation isEqual:@"open_tool"] && !tool) { complete(nil, error); return; }
+                navigating = YES;
+                NSUInteger generation = navigationGeneration;
+                dispatch_block_t finish = ^{
+                    if (generation != navigationGeneration) { complete(nil, @"FLEX 页面操作已取消"); return; }
+                    navigating = NO; complete(ExplorerStatus(NO), nil);
+                };
+                [manager dismissAnyPresentedTools:^{
+                    if (generation != navigationGeneration) { complete(nil, @"FLEX 页面操作已取消"); return; }
+                    if (tool) [manager presentEmbeddedTool:tool completion:^(UINavigationController *nav) { finish(); }];
+                    else finish();
+                }];
+                return;
             }
             if ([operation isEqual:@"gesture"]) {
                 [FLEXManager.sharedManager hideExplorer];
@@ -31,11 +82,14 @@
                 complete(result, error);
             }
         }];
-        server.cancelPendingOperations = ^{ [runtime cancelPendingInput]; };
+        server.cancelPendingOperations = ^{
+            navigationGeneration++; navigating = NO; [runtime cancelPendingInput];
+        };
         // A foreground app hosts the listener. Never keep a game alive in the background.
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             [server stop];
             server.allowsControl = NO;
+            server.allowsAppDataRead = NO;
         }];
     });
     return server;
@@ -76,7 +130,7 @@
 }
 - (void)refresh { if (!self.presentedViewController) [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == 0 ? 4 : 3; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == 0 ? 5 : 3; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section == 0 ? @"服务" : @"连接"; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     return section == 0 ? @"仅控制当前 App。进入后台后服务停止；重新开启会生成新令牌。手势执行时会自动收起 FLEX。" : @"点击地址或令牌可复制。电脑与手机连接同一局域网，客户端使用 HTTP MCP 和 Bearer 令牌。";
@@ -85,12 +139,13 @@
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.detailTextLabel.numberOfLines = 0;
     cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    if (index.section == 0 && (index.row == 0 || index.row == 3)) {
+    if (index.section == 0 && (index.row == 0 || index.row >= 3)) {
         BOOL service = index.row == 0;
-        cell.textLabel.text = service ? @"开启 MCP 服务" : @"允许控制";
+        BOOL dataRead = index.row == 4;
+        cell.textLabel.text = service ? @"开启 MCP 服务" : dataRead ? @"允许读取应用数据" : @"允许控制";
         UISwitch *toggle = [UISwitch new];
-        toggle.on = service ? [@[@"starting", @"running"] containsObject:self.server.state] : self.server.allowsControl;
-        [toggle addTarget:self action:service ? @selector(toggleService:) : @selector(toggleControl:) forControlEvents:UIControlEventValueChanged];
+        toggle.on = service ? [@[@"starting", @"running"] containsObject:self.server.state] : dataRead ? self.server.allowsAppDataRead : self.server.allowsControl;
+        [toggle addTarget:self action:service ? @selector(toggleService:) : dataRead ? @selector(toggleDataRead:) : @selector(toggleControl:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (index.section == 0 && index.row == 1) {
@@ -121,6 +176,7 @@
     [self refresh];
 }
 - (void)toggleControl:(UISwitch *)toggle { self.server.allowsControl = toggle.on; }
+- (void)toggleDataRead:(UISwitch *)toggle { self.server.allowsAppDataRead = toggle.on; }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
     if (index.section == 1) {
