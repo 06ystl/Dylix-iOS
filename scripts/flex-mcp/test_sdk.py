@@ -42,7 +42,11 @@ async def main():
                             assert not (await session.call_tool(name, args)).isError
                         large = await session.call_tool('flex_sandbox_read', {'path': 'large.txt', 'limit': 524288})
                         assert len(json.loads(large.content[0].text)['text']) == 400000
-                        print('Official MCP SDK: 43 tools, binary/SQLite arguments and large file response passed')
+                        fixture.manual(config, 'groups:network,files')
+                        selected = await session.list_tools()
+                        assert len(selected.tools) == 8
+                        assert {t.name for t in selected.tools} == {'flex_capabilities', 'flex_network_list', 'flex_network_detail', 'flex_set_network_recording', 'flex_undo', 'flex_sandbox_list', 'flex_sandbox_read', 'flex_sqlite_query'}
+                        print('Official MCP SDK: full tools, group-filtered list and calls passed')
     finally:
         MCPTests.tearDownClass()
 

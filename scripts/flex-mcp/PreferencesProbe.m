@@ -41,9 +41,12 @@ int main(int argc, const char *argv[]) {
         }
         BOOL saved = YES;
         if ([action isEqual:@"save"]) saved = [FLEXMCPPreferences saveAddress:@"172.20.10.1" port:8788 defaults:defaults];
+        if ([action isEqual:@"groups"]) saved = [FLEXMCPPreferences saveToolGroups:@[@"network", @"files"] defaults:defaults];
+        if ([action isEqual:@"groups-off"]) saved = [FLEXMCPPreferences saveToolGroups:@[] defaults:defaults];
         NSError *error = nil;
         NSString *token = [action isEqual:@"rotate"] ? [FLEXMCPPreferences refreshAccessToken:&error] : [FLEXMCPPreferences accessToken:&error];
         NSDictionary *result = @{@"listener": [FLEXMCPPreferences listenerFromDefaults:defaults],
+                                 @"groups": [FLEXMCPPreferences toolGroupsFromDefaults:defaults] ?: NSNull.null,
                                  @"token": token ?: NSNull.null, @"saved": @(saved), @"error": error ? @(error.code) : NSNull.null};
         NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
         puts([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);

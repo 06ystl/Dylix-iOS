@@ -83,15 +83,23 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(body['id'], 7)
         return body
 
+    def manual(self, config, command):
+        process = config['_process']
+        process.stdin.write(command + '\n'); process.stdin.flush()
+        self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'Native server did not acknowledge manual control')
+        return json.loads(process.stdout.readline())
+
     def test_initialize_discover_call_and_screenshot(self):
-        with self.server() as config:
+        with self.server(control=True, data_read=True, methods=True) as config:
             initialized = self.rpc(config, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}})
             self.assertEqual(initialized['result']['protocolVersion'], '2025-06-18')
+            self.assertLessEqual(len(initialized['result']['instructions']), 120)
             status, body, _ = self.request(config, {'jsonrpc': '2.0', 'method': 'notifications/initialized'})
             self.assertEqual((status, body), (202, None))
             tools = self.rpc(config, 'tools/list')['result']['tools']
             names = {t['name'] for t in tools}
             self.assertEqual(len(names), 43)
+            self.assertLess(len(json.dumps({'tools': tools}, separators=(',', ':')).encode()), 14000)
             runtime = (PLUGIN / 'FLEXDylixRuntime.m').read_text()
             operations = set(re.findall(r'operation isEqual:@"([^"]+)"', runtime))
             self.assertTrue({tool_name(operation) for operation in operations}.issubset(names))
@@ -104,6 +112,34 @@ class MCPTests(unittest.TestCase):
             result = self.rpc(config, 'tools/call', {'name': 'flex_capture_screen'})['result']
             self.assertEqual(result['content'][0], {'type': 'image', 'data': 'aW1hZ2U=', 'mimeType': 'image/jpeg'})
             self.assertNotIn('imageBase64', json.loads(result['content'][1]['text']))
+
+    def test_switches_filter_tools_and_block_disabled_groups(self):
+        with self.server() as config:
+            def names(): return {tool['name'] for tool in self.rpc(config, 'tools/list')['result']['tools']}
+            baseline = names()
+            self.assertIn('flex_current', baseline)
+            self.assertNotIn('flex_gesture', baseline)
+            self.assertNotIn('flex_sqlite_query', baseline)
+            self.assertNotIn('flex_invoke_method', baseline)
+            self.manual(config, 'permissions:control,data,methods')
+            self.assertEqual(len(names()), 43)
+            self.manual(config, 'groups:')
+            self.assertEqual(names(), {'flex_capabilities'})
+            result = self.rpc(config, 'tools/call', {'name': 'flex_current'})['result']
+            self.assertTrue(result['isError'])
+            self.assertIn('分组已关闭', result['content'][0]['text'])
+            self.manual(config, 'groups:network,files')
+            self.assertEqual(names(), {'flex_capabilities', 'flex_network_list', 'flex_network_detail', 'flex_set_network_recording', 'flex_undo', 'flex_sandbox_list', 'flex_sandbox_read', 'flex_sqlite_query'})
+            tools = self.rpc(config, 'tools/list')['result']['tools']
+            self.assertLess(len(json.dumps({'tools': tools}, separators=(',', ':')).encode()), 3500)
+            self.assertFalse(self.rpc(config, 'tools/call', {'name': 'flex_sqlite_query', 'arguments': {'path': 'db', 'sql': 'SELECT 1'}})['result']['isError'])
+            caps = self.rpc(config, 'tools/call', {'name': 'flex_capabilities'})['result']
+            self.assertIs(json.loads(caps['content'][0]['text'])['arbitraryMethodInvocation'], False)
+            self.manual(config, 'groups:runtime')
+            self.assertIn('flex_invoke_method', names())
+            self.manual(config, 'permissions:data,methods')
+            self.assertNotIn('flex_invoke_method', names())
+            self.assertIn('flex_class_header', names())
 
     def test_auth_origin_and_transport(self):
         with self.server() as config:

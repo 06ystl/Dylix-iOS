@@ -101,6 +101,8 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
     [super viewDidLoad];
     self.title = @"FLEX MCP";
     self.server = [self.class sharedServer];
+    NSArray *groups = [FLEXMCPPreferences toolGroupsFromDefaults:NSUserDefaults.standardUserDefaults];
+    if (groups) self.server.enabledToolGroups = [NSSet setWithArray:groups];
     NSDictionary *saved = [FLEXMCPPreferences listenerFromDefaults:NSUserDefaults.standardUserDefaults];
     self.port = saved[@"port"] ? [saved[@"port"] unsignedIntegerValue] : 8788;
     self.address = saved[@"address"];
@@ -137,16 +139,35 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
     [self.timer invalidate]; self.timer = nil;
 }
 - (void)refresh { if (!self.presentedViewController) [self.tableView reloadData]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == 0 ? 6 : 4; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section == 0 ? @"服务" : @"连接"; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 3; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? 6 : section == 1 ? FLEXMCPServer.toolGroups.count : 4;
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"服务" : section == 1 ? @"工具分组" : @"连接";
+}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    if (section == 1) {
+        NSArray *tools = self.server.toolsForClient;
+        NSUInteger bytes = [NSJSONSerialization dataWithJSONObject:@{@"tools": tools} options:0 error:nil].length;
+        return [NSString stringWithFormat:@"当前可用 %lu 项，工具列表约 %.1f KB。关闭不需要的分组可减少加载内容，修改后请在 MCP 客户端重新连接刷新列表。", (unsigned long)tools.count, bytes / 1024.0];
+    }
     return section == 0 ? @"仅控制当前 App。进入后台后服务停止，地址、端口和令牌会保留。手势执行时会自动收起 FLEX。" : @"点击地址或令牌可复制。令牌仅在手动刷新时更换，刷新后旧令牌立即失效。";
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.detailTextLabel.numberOfLines = 0;
     cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    if (index.section == 1) {
+        NSDictionary *group = FLEXMCPServer.toolGroups[index.row];
+        cell.textLabel.text = group[@"title"];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"共 %lu 项，受上方权限开关控制", (unsigned long)[group[@"operations"] count]];
+        UISwitch *toggle = [UISwitch new]; toggle.tag = index.row;
+        toggle.on = [self.server.enabledToolGroups containsObject:group[@"id"]];
+        [toggle addTarget:self action:@selector(toggleToolGroup:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle; cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
     if (index.section == 0 && (index.row == 0 || index.row >= 3)) {
         BOOL service = index.row == 0;
         BOOL dataRead = index.row == 4;
@@ -194,12 +215,22 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
 - (void)toggleControl:(UISwitch *)toggle { self.server.allowsControl = toggle.on; }
 - (void)toggleDataRead:(UISwitch *)toggle { self.server.allowsAppDataRead = toggle.on; }
 - (void)toggleMethodInvocation:(UISwitch *)toggle { self.server.allowsMethodInvocation = toggle.on; }
+- (void)toggleToolGroup:(UISwitch *)toggle {
+    NSString *identifier = FLEXMCPServer.toolGroups[toggle.tag][@"id"];
+    NSMutableSet *groups = [self.server.enabledToolGroups mutableCopy];
+    if (toggle.on) [groups addObject:identifier]; else [groups removeObject:identifier];
+    if (![FLEXMCPPreferences saveToolGroups:[[groups allObjects] sortedArrayUsingSelector:@selector(compare:)] defaults:NSUserDefaults.standardUserDefaults]) {
+        toggle.on = !toggle.on; [self message:@"工具分组保存失败，请重试"]; return;
+    }
+    self.server.enabledToolGroups = groups; [self refresh];
+}
 - (NSString *)connectionAddress {
     return self.server.endpoint ?: [NSString stringWithFormat:@"http://%@:%lu/mcp", self.address, (unsigned long)self.port];
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
-    if (index.section == 1) {
+    if (index.section == 1) return;
+    if (index.section == 2) {
         if (index.row == 3) { [FLEXManager.sharedManager hideExplorer]; return; }
         if (index.row == 2) {
             NSError *error = nil;

@@ -2,6 +2,7 @@
 #import <Security/Security.h>
 
 static NSString *const ListenerKey = @"FLEX.MCP.Listener.v1";
+static NSString *const GroupsKey = @"FLEX.MCP.ToolGroups.v1";
 
 static NSDictionary *TokenQuery(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -40,6 +41,15 @@ static NSString *StoreNewToken(NSError **error) {
 + (BOOL)saveAddress:(NSString *)address port:(NSUInteger)port defaults:(NSUserDefaults *)defaults {
     [defaults setObject:@{@"address": address, @"port": @(port)} forKey:ListenerKey];
     return [defaults synchronize];
+}
++ (NSArray<NSString *> *)toolGroupsFromDefaults:(NSUserDefaults *)defaults {
+    id saved = [defaults objectForKey:GroupsKey];
+    if (![saved isKindOfClass:NSArray.class]) return nil;
+    for (id group in saved) if (![group isKindOfClass:NSString.class]) return nil;
+    return saved;
+}
++ (BOOL)saveToolGroups:(NSArray<NSString *> *)groups defaults:(NSUserDefaults *)defaults {
+    [defaults setObject:groups forKey:GroupsKey]; return [defaults synchronize];
 }
 + (NSString *)accessToken:(NSError **)error {
     NSMutableDictionary *query = [TokenQuery() mutableCopy];

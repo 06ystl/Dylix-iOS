@@ -18,66 +18,97 @@ static NSArray<NSDictionary *> *Tools(void) {
     dispatch_once(&once, ^{
         NSDictionary *idField = Field(@"string"), *number = Field(@"number");
         tools = @[
-            Tool(@"current", @"Read the target app, visible controller and screen text.", @{}, @[], YES),
-            Tool(@"capture_screen", @"Capture the target app window, or the visible FLEX tool when surface=flex. Returns an image and windowBounds. Touch coordinates use window points, not image pixels.", @{@"surface": @{@"type": @"string", @"enum": @[@"target", @"flex"]}}, @[], YES),
-            Tool(@"screen_elements", @"Read visible elements and their temporary IDs. Re-query after navigation; offset paginates the result.", @{@"offset": Field(@"integer")}, @[], YES),
-            Tool(@"view_tree", @"Read the target view tree, optionally rooted at a current view ID.", @{@"id": idField}, @[], YES),
-            Tool(@"hit_test", @"Inspect the view at target-window coordinates in points.", @{@"x": number, @"y": number}, @[@"x", @"y"], YES),
-            Tool(@"gesture_capabilities", @"Check whether the in-process touch backend is available before using gestures.", @{}, @[], YES),
-            Tool(@"gesture", @"Deliver a touch gesture in target-window points. Swipe/drag require end_x/end_y. Pinch uses start_radius/end_radius; rotate uses radius/angle (degrees). Re-read the screen to verify the effect.",
+            Tool(@"current", @"App, controller and screen text.", @{}, @[], YES),
+            Tool(@"capture_screen", @"Window screenshot; touch coordinates use windowBounds points.", @{@"surface": @{@"type": @"string", @"enum": @[@"target", @"flex"]}}, @[], YES),
+            Tool(@"screen_elements", @"Visible elements and IDs; refresh after navigation.", @{@"offset": Field(@"integer")}, @[], YES),
+            Tool(@"view_tree", @"View tree; optional root ID.", @{@"id": idField}, @[], YES),
+            Tool(@"hit_test", @"View at window-point x/y.", @{@"x": number, @"y": number}, @[@"x", @"y"], YES),
+            Tool(@"gesture_capabilities", @"Touch backend availability.", @{}, @[], YES),
+            Tool(@"gesture", @"Touch in window points. Swipe/drag need end_x/end_y; pinch uses radii, rotate uses angle.",
                  @{@"kind": @{@"type": @"string", @"enum": @[@"tap", @"double_tap", @"long_press", @"swipe", @"drag", @"pinch", @"rotate"]},
                    @"x": number, @"y": number, @"end_x": number, @"end_y": number, @"duration": number,
                    @"start_radius": number, @"end_radius": number, @"radius": number, @"angle": number}, @[@"kind", @"x", @"y"], NO),
-            Tool(@"input_text", @"Insert text into a visible text field by current view ID. replace=true replaces its contents. Secure fields are unavailable.",
+            Tool(@"input_text", @"Text into visible field ID; replace=true overwrites.",
                  @{@"id": idField, @"text": Field(@"string"), @"replace": Field(@"boolean")}, @[@"id", @"text"], NO),
-            Tool(@"activate_control", @"Activate a visible enabled UIButton by current view ID.", @{@"id": idField}, @[@"id"], NO),
-            Tool(@"set_control_value", @"Set a visible control: enabled for UISwitch, index for UISegmentedControl, value for UISlider/UIStepper.",
+            Tool(@"activate_control", @"Tap enabled UIButton ID.", @{@"id": idField}, @[@"id"], NO),
+            Tool(@"set_control_value", @"Switch: enabled; segment: index; slider/stepper: value.",
                  @{@"id": idField, @"enabled": Field(@"boolean"), @"index": Field(@"integer"), @"value": number}, @[@"id"], NO),
-            Tool(@"scroll_view", @"Scroll a visible UIScrollView by current view ID. pages must be greater than zero and at most 2.",
+            Tool(@"scroll_view", @"Scroll ID by direction; pages in (0,2].",
                  @{@"id": idField, @"direction": @{@"type": @"string", @"enum": @[@"up", @"down", @"left", @"right"]}, @"pages": number}, @[@"id", @"direction", @"pages"], NO),
-            Tool(@"capabilities", @"Read the MCP operations and current control/data-read permissions.", @{}, @[], YES),
-            Tool(@"tool_catalog", @"List FLEX tools and their tool_id. Only entries with agentOpenSupported=true can be opened.", @{}, @[], YES),
-            Tool(@"object_info", @"Inspect a current view ID, or the object selected with select_object.", @{@"id": idField}, @[], YES),
-            Tool(@"select_object", @"Select a current view ID for later inspection. Does not invoke methods.", @{@"id": idField}, @[@"id"], NO),
-            Tool(@"class_search", @"Search loaded Objective-C class names. query must contain 2–100 characters.", @{@"query": Field(@"string")}, @[@"query"], YES),
-            Tool(@"class_info", @"Read a loaded class's superclass, methods and properties.", @{@"name": Field(@"string")}, @[@"name"], YES),
-            Tool(@"class_header", @"Read the generated Objective-C header for a loaded class. start_line is 1-based; line_count is 1–120.",
+            Tool(@"capabilities", @"Enabled tools and phone permissions.", @{}, @[], YES),
+            Tool(@"tool_catalog", @"FLEX tool IDs; open only agentOpenSupported entries.", @{}, @[], YES),
+            Tool(@"object_info", @"Inspect an ID or the selected object.", @{@"id": idField}, @[], YES),
+            Tool(@"select_object", @"Select an object ID for inspection.", @{@"id": idField}, @[@"id"], NO),
+            Tool(@"class_search", @"Find class names (2-100 chars).", @{@"query": Field(@"string")}, @[@"query"], YES),
+            Tool(@"class_info", @"Class superclass, instance methods and properties.", @{@"name": Field(@"string")}, @[@"name"], YES),
+            Tool(@"class_header", @"Class header; start_line>=1, line_count<=120.",
                  @{@"name": Field(@"string"), @"start_line": Field(@"integer"), @"line_count": Field(@"integer")}, @[@"name"], YES),
-            Tool(@"runtime_images", @"List loaded Objective-C runtime images, optionally filtered by query.", @{@"query": Field(@"string")}, @[], YES),
-            Tool(@"network_list", @"List up to 50 recorded HTTP requests. Use each request ID with network_detail.", @{}, @[], YES),
-            Tool(@"network_detail", @"Read a cached HTTP request/response body, including binary protobuf bytes. body_encoding is auto (UTF-8 or Base64), utf8, base64 or hex. request_offset/response_offset are separate byte cursors; body_limit is 1–131072 bytes (default 16384). Requires Allow App Data Read.",
+            Tool(@"runtime_images", @"Loaded images, optionally filtered.", @{@"query": Field(@"string")}, @[], YES),
+            Tool(@"network_list", @"Up to 50 recorded HTTP requests.", @{}, @[], YES),
+            Tool(@"network_detail", @"Cached body bytes. auto=utf8/base64; offsets/limit are bytes; body_limit<=131072.",
                  @{@"id": idField, @"body_encoding": @{@"type": @"string", @"enum": @[@"auto", @"utf8", @"base64", @"hex"]}, @"body_limit": Field(@"integer"), @"request_offset": Field(@"integer"), @"response_offset": Field(@"integer")}, @[@"id"], YES),
-            Tool(@"set_network_recording", @"Enable or disable the existing FLEX network recorder. This change can be undone.", @{@"enabled": Field(@"boolean")}, @[@"enabled"], NO),
-            Tool(@"cookies_list", @"List cookie names, domains and expiry metadata. Cookie values are not returned.", @{}, @[], YES),
-            Tool(@"sandbox_list", @"List a directory relative to the target app's sandbox. Omit path for its root.", @{@"path": Field(@"string")}, @[], YES),
-            Tool(@"sandbox_read", @"Read a target-app sandbox file. encoding defaults to utf8; use base64 or hex for binary files such as SQLite. offset and limit are bytes; limit is at most 524288 (default 131072). Follow next_offset to reconstruct a file. tail=true cannot be combined with offset. Requires Allow App Data Read.",
+            Tool(@"set_network_recording", @"Toggle recording; undo restores it.", @{@"enabled": Field(@"boolean")}, @[@"enabled"], NO),
+            Tool(@"cookies_list", @"Cookie metadata; values omitted.", @{}, @[], YES),
+            Tool(@"sandbox_list", @"List relative sandbox directory.", @{@"path": Field(@"string")}, @[], YES),
+            Tool(@"sandbox_read", @"File: utf8(default)/base64/hex. Byte offsets/limit; limit<=524288; tail excludes offset.",
                  @{@"path": Field(@"string"), @"encoding": @{@"type": @"string", @"enum": @[@"utf8", @"base64", @"hex"]}, @"offset": Field(@"integer"), @"limit": Field(@"integer"), @"tail": Field(@"boolean")}, @[@"path"], YES),
-            Tool(@"sqlite_query", @"Query a SQLite database relative to the app sandbox, including current WAL data. Supply one read-only SQL statement; parameters is an optional positional array (string/number/null or {\"base64\":\"...\"} for BLOB). SELECT and schema-introspection PRAGMAs are supported; writes, ATTACH and extensions are blocked. limit is 1–500 rows (default 100); follow next_offset with a stable ORDER BY. BLOB/oversized cells return Base64, totalBytes and truncated; use SQL substr for larger values. Queries have a 0.5-second work budget. Requires Allow App Data Read.",
+            Tool(@"sqlite_query", @"Read-only SQL with positional parameters; max 500 rows, 0.5s. BLOB=base64; substr for large cells.",
                  @{@"path": Field(@"string"), @"sql": Field(@"string"), @"parameters": @{@"type": @"array", @"items": @{}}, @"offset": Field(@"integer"), @"limit": Field(@"integer")}, @[@"path", @"sql"], YES),
-            Tool(@"defaults_keys", @"List up to 100 NSUserDefaults keys without their values.", @{}, @[], YES),
-            Tool(@"defaults_get", @"Read an NSUserDefaults value by key. Requires Allow App Data Read.", @{@"key": Field(@"string")}, @[@"key"], YES),
-            Tool(@"keychain_list", @"List keychain account/service/group metadata; secret values are not returned. Requires Allow App Data Read.", @{}, @[], YES),
-            Tool(@"set_view", @"Set a target view's hidden flag or alpha (0–1) by current view ID. This change can be undone.",
+            Tool(@"defaults_keys", @"NSUserDefaults keys.", @{}, @[], YES),
+            Tool(@"defaults_get", @"NSUserDefaults value for key.", @{@"key": Field(@"string")}, @[@"key"], YES),
+            Tool(@"keychain_list", @"Keychain account metadata; secrets omitted.", @{}, @[], YES),
+            Tool(@"set_view", @"Set view hidden or alpha (0-1).",
                  @{@"id": idField, @"hidden": Field(@"boolean"), @"alpha": number}, @[@"id"], NO),
-            Tool(@"undo", @"Undo the last set_view or set_network_recording change made through this MCP runtime.", @{}, @[], NO),
-            Tool(@"explorer_status", @"Read whether FLEX is visible, whether the target app is ready for gestures, and whether tool navigation is in progress.", @{}, @[], YES),
-            Tool(@"show_explorer", @"Show the FLEX overlay. Does not connect to a Dylix AI chat.", @{}, @[], NO),
-            Tool(@"hide_explorer", @"Hide the FLEX overlay and return to the target app.", @{}, @[], NO),
-            Tool(@"open_tool", @"Open a supported FLEX tool using tool_id from tool_catalog. Then read flex_ui_state.", @{@"tool_id": Field(@"string")}, @[@"tool_id"], NO),
-            Tool(@"navigate_back", @"Go back one page in the visible FLEX tool's navigation stack.", @{}, @[], NO),
-            Tool(@"dismiss_tool", @"Dismiss the current FLEX tool, leaving the FLEX toolbar visible.", @{}, @[], NO),
-            Tool(@"flex_ui_state", @"Read the visible FLEX tool page, element IDs and visible rows. Only rows with selectSupported=true can be selected.", @{}, @[], YES),
-            Tool(@"select_row", @"Select a verified visible FLEX class/method-list row using id, section and row from flex_ui_state. Arbitrary method invocation is unavailable.",
+            Tool(@"undo", @"Undo last view/recording change.", @{}, @[], NO),
+            Tool(@"explorer_status", @"FLEX visibility and navigation state.", @{}, @[], YES),
+            Tool(@"show_explorer", @"Show FLEX.", @{}, @[], NO),
+            Tool(@"hide_explorer", @"Hide FLEX.", @{}, @[], NO),
+            Tool(@"open_tool", @"Open tool_id from tool_catalog.", @{@"tool_id": Field(@"string")}, @[@"tool_id"], NO),
+            Tool(@"navigate_back", @"Previous FLEX page.", @{}, @[], NO),
+            Tool(@"dismiss_tool", @"Close FLEX page.", @{}, @[], NO),
+            Tool(@"flex_ui_state", @"FLEX IDs/rows; select only selectSupported rows.", @{}, @[], YES),
+            Tool(@"select_row", @"Select fresh row id/section/row.",
                  @{@"id": idField, @"section": Field(@"integer"), @"row": Field(@"integer")}, @[@"id", @"section", @"row"], NO),
-            Tool(@"set_search", @"Set the visible FLEX tool's native search field (at most 200 characters).", @{@"query": Field(@"string")}, @[@"query"], NO),
-            Tool(@"flex_scroll", @"Scroll a visible FLEX-tool UIScrollView by its ID from flex_ui_state. pages must be greater than zero and at most 2.",
+            Tool(@"set_search", @"Search FLEX page (<=200 chars).", @{@"query": Field(@"string")}, @[@"query"], NO),
+            Tool(@"flex_scroll", @"Scroll FLEX ID; pages in (0,2].",
                  @{@"id": idField, @"direction": @{@"type": @"string", @"enum": @[@"up", @"down", @"left", @"right"]}, @"pages": number}, @[@"id", @"direction", @"pages"], NO),
-            Tool(@"invoke_method", @"Invoke a fixed-arity Objective-C method. Use class_name for a class method, id for a current view/returned object, or omit both for the selected object. selector is required; arguments is a JSON array. Use {\"$ref\":\"object ID\"} or {\"$class\":\"ClassName\"} inside arguments for references. Supports objects, numeric scalars, BOOL, Class and SEL; pointer, block, struct and memory-management methods are unavailable. Requires Allow Control and Allow Method Invocation; the method executes app code and can change state or crash the host.",
+            Tool(@"invoke_method", @"Call selector on class_name/id/selection. JSON args; {$ref:id}/{$class:name} refs. Executes app code. No pointers, blocks, structs or ownership methods.",
                  @{@"class_name": Field(@"string"), @"id": idField, @"selector": Field(@"string"), @"arguments": @{@"type": @"array", @"items": @{}}}, @[@"selector"], NO),
-            Tool(@"release_object", @"Release a retained object ID returned by invoke_method. References also expire when the service stops or method invocation is disabled.", @{@"id": idField}, @[@"id"], NO)
+            Tool(@"release_object", @"Release invoke_method object ID.", @{@"id": idField}, @[@"id"], NO)
         ];
     });
     return tools;
+}
+
+static NSString *Operation(NSDictionary *tool) {
+    NSString *name = tool[@"name"];
+    return [@[@"flex_ui_state", @"flex_scroll"] containsObject:name] ? name : [name substringFromIndex:5];
+}
+
+static NSArray<NSDictionary *> *Groups(void) {
+    static NSArray *groups;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ groups = @[
+        @{@"id": @"screen", @"title": @"界面与交互", @"operations": @[@"current", @"capture_screen", @"screen_elements", @"view_tree", @"hit_test", @"gesture_capabilities", @"gesture", @"input_text", @"activate_control", @"set_control_value", @"scroll_view", @"set_view", @"undo"]},
+        @{@"id": @"runtime", @"title": @"类与方法", @"operations": @[@"object_info", @"select_object", @"class_search", @"class_info", @"class_header", @"runtime_images", @"invoke_method", @"release_object"]},
+        @{@"id": @"network", @"title": @"网络", @"operations": @[@"network_list", @"network_detail", @"set_network_recording", @"undo"]},
+        @{@"id": @"files", @"title": @"文件与数据库", @"operations": @[@"sandbox_list", @"sandbox_read", @"sqlite_query"]},
+        @{@"id": @"storage", @"title": @"应用配置", @"operations": @[@"cookies_list", @"defaults_keys", @"defaults_get", @"keychain_list"]},
+        @{@"id": @"flex", @"title": @"FLEX 面板", @"operations": @[@"explorer_status", @"show_explorer", @"hide_explorer", @"tool_catalog", @"open_tool", @"navigate_back", @"dismiss_tool", @"flex_ui_state", @"select_row", @"set_search", @"flex_scroll"]}
+    ]; });
+    return groups;
+}
+static BOOL GroupEnabled(NSDictionary *tool, NSSet *enabled) {
+    NSString *operation = Operation(tool);
+    if ([operation isEqual:@"capabilities"]) return YES;
+    for (NSDictionary *group in Groups()) if ([enabled containsObject:group[@"id"]] && [group[@"operations"] containsObject:operation]) return YES;
+    return NO;
+}
+static BOOL NeedsDataRead(NSString *operation) {
+    return [@[@"network_detail", @"sandbox_read", @"sqlite_query", @"defaults_get", @"keychain_list"] containsObject:operation];
+}
+static BOOL NeedsMethodInvocation(NSString *operation) {
+    return [@[@"invoke_method", @"release_object"] containsObject:operation];
 }
 
 static BOOL IsBoolean(id value) {
@@ -136,6 +167,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     if ((self = [super init])) {
         _executor = [executor copy];
         _state = @"stopped";
+        _enabledToolGroups = [NSSet setWithArray:[Groups() valueForKey:@"id"]];
         _http = [[DXRemoteHTTP alloc] initWithQueue:dispatch_get_main_queue()];
         __weak typeof(self) weakSelf = self;
         _http.stateChanged = ^(NSString *state) {
@@ -150,6 +182,27 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         };
     }
     return self;
+}
+
++ (NSArray<NSDictionary *> *)toolGroups { return Groups(); }
+- (void)setEnabledToolGroups:(NSSet<NSString *> *)enabledToolGroups {
+    NSMutableSet *valid = [enabledToolGroups mutableCopy];
+    [valid intersectSet:[NSSet setWithArray:[Groups() valueForKey:@"id"]]];
+    NSMutableSet *removed = [self.enabledToolGroups mutableCopy]; [removed minusSet:valid];
+    _enabledToolGroups = valid.copy;
+    if ([removed intersectsSet:[NSSet setWithArray:@[@"screen", @"runtime", @"flex"]]] && self.cancelPendingOperations) self.cancelPendingOperations();
+}
+- (NSArray<NSDictionary *> *)toolsForClient {
+    NSMutableArray *tools = [NSMutableArray new];
+    for (NSDictionary *tool in Tools()) {
+        NSString *operation = Operation(tool);
+        if (!GroupEnabled(tool, self.enabledToolGroups)) continue;
+        if (!self.allowsControl && ![tool[@"annotations"][@"readOnlyHint"] boolValue]) continue;
+        if (!self.allowsAppDataRead && NeedsDataRead(operation)) continue;
+        if (!self.allowsMethodInvocation && NeedsMethodInvocation(operation)) continue;
+        [tools addObject:tool];
+    }
+    return tools;
 }
 
 - (BOOL)startAddress:(NSString *)address port:(NSUInteger)port error:(NSError **)error {
@@ -237,12 +290,12 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         NSString *negotiated = [versions containsObject:params[@"protocolVersion"]] ? params[@"protocolVersion"] : @"2025-11-25";
         complete(DXRemoteResponse(200, RPCResult(identifier, @{
             @"protocolVersion": negotiated, @"capabilities": @{@"tools": @{@"listChanged": @NO}},
-            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.4.0"},
-            @"instructions": @"Tools operate only inside the foreground injected app. Read the screen after actions. Coordinates use windowBounds in points. Control tools require Allow Control; flex_network_detail, flex_sandbox_read, flex_sqlite_query, flex_defaults_get and flex_keychain_list require Allow App Data Read. Method calls additionally require Allow Method Invocation. Use flex_tool_catalog -> flex_open_tool -> flex_ui_state for FLEX navigation."
+            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.5.0"},
+            @"instructions": @"Foreground app only. Coordinates are window points. Phone switches select tools; reconnect after changes."
         }))); return;
     }
     if ([method isEqual:@"ping"]) { complete(DXRemoteResponse(200, RPCResult(identifier, @{}))); return; }
-    if ([method isEqual:@"tools/list"]) { complete(DXRemoteResponse(200, RPCResult(identifier, @{@"tools": Tools()}))); return; }
+    if ([method isEqual:@"tools/list"]) { complete(DXRemoteResponse(200, RPCResult(identifier, @{@"tools": [self toolsForClient]}))); return; }
     if (![method isEqual:@"tools/call"]) { complete(DXRemoteResponse(200, RPCError(identifier, -32601, @"Method not found"))); return; }
     NSDictionary *tool = nil;
     for (NSDictionary *candidate in Tools()) if ([candidate[@"name"] isEqual:params[@"name"]]) { tool = candidate; break; }
@@ -250,28 +303,33 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     if (!tool || ![arguments isKindOfClass:NSDictionary.class] || !ValidArguments(arguments, tool[@"inputSchema"])) {
         complete(DXRemoteResponse(200, RPCError(identifier, -32602, @"Unknown tool or invalid arguments"))); return;
     }
-    NSString *operation = [@[@"flex_ui_state", @"flex_scroll"] containsObject:tool[@"name"]] ? tool[@"name"] : [tool[@"name"] substringFromIndex:5];
+    NSString *operation = Operation(tool);
+    if (!GroupEnabled(tool, self.enabledToolGroups)) {
+        complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"该工具分组已关闭，请在手机开启后重新连接 MCP 客户端")))); return;
+    }
     if ([operation isEqual:@"capabilities"]) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(@{
-            @"tools": [Tools() valueForKey:@"name"], @"controlEnabled": self.allowsControl ? @YES : @NO,
+            @"tools": [[self toolsForClient] valueForKey:@"name"],
+            @"enabledToolGroups": [[self.enabledToolGroups allObjects] sortedArrayUsingSelector:@selector(compare:)],
+            @"controlEnabled": self.allowsControl ? @YES : @NO,
             @"appDataReadEnabled": self.allowsAppDataRead ? @YES : @NO,
-            @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation ? @YES : @NO
+            @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation && [self.enabledToolGroups containsObject:@"runtime"] ? @YES : @NO
         }, nil)))); return;
     }
-    if (!self.allowsAppDataRead && [@[@"network_detail", @"sandbox_read", @"sqlite_query", @"defaults_get", @"keychain_list"] containsObject:operation]) {
+    if (!self.allowsAppDataRead && NeedsDataRead(operation)) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许读取应用数据”")))); return;
     }
     if (!self.allowsControl && ![tool[@"annotations"][@"readOnlyHint"] boolValue]) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许控制”")))); return;
     }
-    if (!self.allowsMethodInvocation && [@[@"invoke_method", @"release_object"] containsObject:operation]) {
+    if (!self.allowsMethodInvocation && NeedsMethodInvocation(operation)) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许方法调用”")))); return;
     }
     @try {
         self.executor(operation, arguments, ^(NSDictionary *result, NSString *error) {
             if ([operation isEqual:@"tool_catalog"] && result && !error) {
                 NSMutableDictionary *catalog = [result mutableCopy];
-                catalog[@"arbitraryMethodInvocation"] = self.allowsControl && self.allowsMethodInvocation ? @YES : @NO;
+                catalog[@"arbitraryMethodInvocation"] = self.allowsControl && self.allowsMethodInvocation && [self.enabledToolGroups containsObject:@"runtime"] ? @YES : @NO;
                 result = catalog;
             }
             complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(result, error))));

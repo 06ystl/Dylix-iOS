@@ -47,6 +47,14 @@ int main(int argc, const char *argv[]) {
                     return;
                 } else if ([command isEqual:@"rotate"]) {
                     [server useAccessToken:NSUUID.UUID.UUIDString];
+                } else if ([command hasPrefix:@"groups:"]) {
+                    NSString *names = [command substringFromIndex:7];
+                    server.enabledToolGroups = names.length ? [NSSet setWithArray:[names componentsSeparatedByString:@","]] : [NSSet set];
+                } else if ([command hasPrefix:@"permissions:"]) {
+                    NSString *names = [command substringFromIndex:12];
+                    server.allowsControl = [names containsString:@"control"];
+                    server.allowsAppDataRead = [names containsString:@"data"];
+                    server.allowsMethodInvocation = [names containsString:@"methods"];
                 }
                 PrintConfig(server);
             });

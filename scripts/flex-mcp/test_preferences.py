@@ -61,6 +61,13 @@ class PreferencesTests(unittest.TestCase):
         self.assertIsNotNone(failed['error'])
         self.assertEqual(self.probe('read')['token'], original)
 
+    def test_tool_groups_and_all_off_survive_process_restarts(self):
+        self.assertIsNone(self.probe('read')['groups'])
+        self.assertTrue(self.probe('groups')['saved'])
+        self.assertEqual(self.probe('read')['groups'], ['network', 'files'])
+        self.assertTrue(self.probe('groups-off')['saved'])
+        self.assertEqual(self.probe('read')['groups'], [])
+
     def test_storage_failure_does_not_create_an_ephemeral_replacement(self):
         pathlib.Path(str(self.keychain) + '.denywrite').touch()
         failed = self.probe('read')
