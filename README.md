@@ -52,4 +52,4 @@ Dylix 基于 [OpenMinis](https://github.com/OpenMinis/OpenMinis) 开发，并融
 
 ## FLEX MCP 扩展
 
-本分支为 `Plugins/FLEX` 增加直接供 MCP 客户端连接的应用内服务，提供截图、界面读取、手势和文字输入。使用方式与验证命令见 [FLEX MCP](Plugins/FLEX/MCP.md)。
+本分支为 `Plugins/FLEX` 增加直接供 MCP 客户端连接的应用内服务，提供截图、界面读取、手势、文字输入及显式开启的 Objective-C 方法调用，并记住监听地址与访问令牌。使用方式与验证命令见 [FLEX MCP](Plugins/FLEX/MCP.md)。

@@ -50,12 +50,14 @@ NSDictionary *DXRemoteParseRequest(NSData *bytes,BOOL *complete,NSInteger *failu
 @interface DXRemoteHTTP ()
 @property dispatch_queue_t queue;
 @property nw_listener_t listener;
+@property BOOL listenerStarted;
+@property dispatch_group_t retiringListeners;
 @property NSString *origin;
 @property NSMutableSet<DXRemotePeer *> *peers;
 @property NSUInteger generation;
 @end
 @implementation DXRemoteHTTP
-- (instancetype)initWithQueue:(dispatch_queue_t)queue{if((self=[super init])){_queue=queue;_peers=[NSMutableSet new];}return self;}
+- (instancetype)initWithQueue:(dispatch_queue_t)queue{if((self=[super init])){_queue=queue;_peers=[NSMutableSet new];_retiringListeners=dispatch_group_create();}return self;}
 - (BOOL)startAddress:(NSString *)address port:(NSUInteger)port error:(NSError **)error{
  [self stop];struct in_addr ip;if(!port||port<1024||port>65535||inet_pton(AF_INET,address.UTF8String,&ip)!=1){if(error)*error=[NSError errorWithDomain:@"Dylix.Remote" code:1 userInfo:@{NSLocalizedDescriptionKey:@"请使用有效的局域网 IPv4 和 1024–65535 端口"}];return NO;}
  SecIdentityRef identity=self.tlsIdentity;
@@ -63,7 +65,7 @@ NSDictionary *DXRemoteParseRequest(NSData *bytes,BOOL *complete,NSInteger *failu
  nw_parameters_set_local_endpoint(parameters,nw_endpoint_create_host(address.UTF8String,[[NSString stringWithFormat:@"%lu",(unsigned long)port] UTF8String]));
  nw_parameters_set_include_peer_to_peer(parameters,false);
  nw_listener_t listener=nw_listener_create(parameters);if(!listener){if(error)*error=[NSError errorWithDomain:@"Dylix.Remote" code:2 userInfo:@{NSLocalizedDescriptionKey:@"创建网络监听失败"}];return NO;}
- self.listener=listener;self.origin=[NSString stringWithFormat:@"%@://%@:%lu",identity?@"https":@"http",address,(unsigned long)port];NSUInteger generation=++self.generation;__weak typeof(self) weak=self;
+ self.listener=listener;self.listenerStarted=NO;self.origin=[NSString stringWithFormat:@"%@://%@:%lu",identity?@"https":@"http",address,(unsigned long)port];NSUInteger generation=++self.generation;__weak typeof(self) weak=self;
  nw_listener_set_queue(listener,self.queue);
  nw_listener_set_state_changed_handler(listener,^(nw_listener_state_t state,nw_error_t failure){
   DXRemoteHTTP *s=weak;if(!s||generation!=s.generation)return;
@@ -78,7 +80,10 @@ NSDictionary *DXRemoteParseRequest(NSData *bytes,BOOL *complete,NSInteger *failu
   nw_connection_set_state_changed_handler(connection,^(nw_connection_state_t st,nw_error_t err){if(st==nw_connection_state_failed||st==nw_connection_state_cancelled)[weak close:p];});
   nw_connection_start(connection);[s read:p peer:host?[NSString stringWithUTF8String:host]:@"local"];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC),s.queue,^{if(!p.finished&&!p.responding)[weak close:p];});
- });nw_listener_start(listener);return YES;
+ });
+ // Cancellation is asynchronous. Start only after prior listeners release the port.
+ dispatch_group_notify(self.retiringListeners,self.queue,^{DXRemoteHTTP *s=weak;if(s&&generation==s.generation){s.listenerStarted=YES;nw_listener_start(listener);}});
+ return YES;
 }
 - (void)close:(DXRemotePeer *)peer{if(peer.finished)return;peer.finished=YES;if(peer.sendTimer){dispatch_source_cancel(peer.sendTimer);peer.sendTimer=nil;}[peer.file closeAndReturnError:nil];peer.file=nil;nw_connection_set_state_changed_handler(peer.connection,nil);nw_connection_cancel(peer.connection);[self.peers removeObject:peer];}
 - (void)read:(DXRemotePeer *)peer peer:(NSString *)address{
@@ -125,7 +130,18 @@ NSDictionary *DXRemoteParseRequest(NSData *bytes,BOOL *complete,NSInteger *failu
  nw_connection_send(peer.connection,payload,NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT,true,^(nw_error_t error){DXRemoteHTTP *s=weak;if(!s)return;dispatch_async(s.queue,^{if(peer.finished)return;if(error||head||!filePath)[s close:peer];else [s sendFileChunk:peer];});});
 }
 - (void)stop{
- self.generation++;if(self.listener){nw_listener_set_new_connection_handler(self.listener,nil);nw_listener_set_state_changed_handler(self.listener,nil);nw_listener_cancel(self.listener);self.listener=nil;}
+ self.generation++;
+ nw_listener_t listener=self.listener;BOOL started=self.listenerStarted;self.listener=nil;self.listenerStarted=NO;
+ if(listener){
+  nw_listener_set_new_connection_handler(listener,nil);
+  if(started){
+   dispatch_group_t retiring=self.retiringListeners;dispatch_group_enter(retiring);
+   nw_listener_set_state_changed_handler(listener,^(nw_listener_state_t state,nw_error_t error){
+    if(state==nw_listener_state_cancelled){nw_listener_set_state_changed_handler(listener,nil);dispatch_group_leave(retiring);}
+   });
+  }else nw_listener_set_state_changed_handler(listener,nil);
+  nw_listener_cancel(listener);
+ }
  for(DXRemotePeer *peer in self.peers.copy)[self close:peer];
 }
 @end

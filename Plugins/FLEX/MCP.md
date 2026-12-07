@@ -1,6 +1,6 @@
 # 在 FLEX 中连接 MCP 客户端
 
-将此分支编译的 FLEX 注入目标 App，打开 FLEX 的「全局」页面，进入 **FLEX MCP**。开启服务后，将页面上的 MCP 地址与访问令牌填入客户端。需要点击、滑动、输入或操作 FLEX 页面时，开启「允许控制」。读取网络请求正文、沙盒文件、NSUserDefaults 值或钥匙串账户元数据时，开启「允许读取应用数据」。
+将此分支编译的 FLEX 注入目标 App，打开 FLEX 的「全局」页面，进入 **FLEX MCP**。开启服务后，将页面上的 MCP 地址与访问令牌填入客户端。需要点击、滑动、输入或操作 FLEX 页面时，开启「允许控制」。读取网络请求正文、沙盒文件、NSUserDefaults 值或钥匙串账户元数据时，开启「允许读取应用数据」。调用 Objective-C 方法还需同时开启「允许控制」与「允许方法调用」。
 
 例如在 Codex 的 MCP 配置中添加（替换地址与令牌）：
 
@@ -10,24 +10,24 @@ url = "http://192.168.1.100:8788/mcp"
 http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 ```
 
-手机与客户端须在同一局域网；页面默认选择手机 Wi-Fi IPv4，端口为 8788。未连接 Wi-Fi 时使用 `127.0.0.1`，此地址仅供设备本机访问。可以在服务关闭时修改监听地址与端口。
+手机与客户端须在同一局域网；首次使用时自动选择手机 Wi-Fi IPv4，端口为 8788；未识别到 Wi-Fi 地址时使用仅供本机访问的 `127.0.0.1`。保存或开启服务后，监听地址与端口会被记住，重新打开页面、服务或游戏都会恢复。可以在服务关闭时修改它们；如果手机实际 IP 因换网络而变化，需要手动更新保存的监听地址。
 
 连接后先调用 `flex_current`、`flex_screen_elements` 或 `flex_capture_screen`。手势操作前调用 `flex_gesture_capabilities`；触摸坐标使用 `windowBounds` 的窗口点坐标，截图像素可能已缩放。操作后重新读取界面，确认实际结果。元素 ID 只用于当前页面。
 
-服务运行在被注入的 App 中，不需要 Dylix 主 App、另一套模型 API 或 Mac 转发进程。进入后台后服务停止；返回前台需重新开启，令牌随每次启动更新。主动关闭服务或撤销控制权限会取消尚未结束的触摸。服务使用局域网 HTTP，访问令牌应仅提供给可信客户端。
+服务运行在被注入的 App 中，不需要 Dylix 主 App、另一套模型 API 或 Mac 转发进程。进入后台后服务停止；返回前台需重新开启。访问令牌存入钥匙串，服务和游戏重启都继续使用原令牌；只有点击「刷新访问令牌」才会更换，旧令牌随即失效，需更新客户端配置。主动关闭服务或撤销控制权限会取消尚未结束的触摸。服务使用局域网 HTTP，访问令牌应仅提供给可信客户端。
 
-## 40 项工具
+## 42 项工具
 
 | 类别 | MCP 工具 |
 | --- | --- |
 | 界面读取与状态 | `flex_current`、`flex_capture_screen`、`flex_screen_elements`、`flex_view_tree`、`flex_hit_test`、`flex_gesture_capabilities`、`flex_explorer_status`、`flex_capabilities` |
 | 界面操作 | `flex_gesture`、`flex_input_text`、`flex_activate_control`、`flex_set_control_value`、`flex_scroll_view`、`flex_set_view`、`flex_undo` |
-| 运行时分析 | `flex_object_info`、`flex_select_object`、`flex_class_search`、`flex_class_info`、`flex_class_header`、`flex_runtime_images` |
+| 运行时分析 | `flex_object_info`、`flex_select_object`、`flex_class_search`、`flex_class_info`、`flex_class_header`、`flex_runtime_images`、`flex_invoke_method`、`flex_release_object` |
 | 网络调试 | `flex_network_list`、`flex_network_detail`、`flex_set_network_recording` |
 | 应用数据 | `flex_cookies_list`、`flex_sandbox_list`、`flex_sandbox_read`、`flex_defaults_keys`、`flex_defaults_get`、`flex_keychain_list` |
 | FLEX 页面导航 | `flex_tool_catalog`、`flex_show_explorer`、`flex_hide_explorer`、`flex_open_tool`、`flex_navigate_back`、`flex_dismiss_tool`、`flex_ui_state`、`flex_select_row`、`flex_set_search`、`flex_scroll` |
 
-`flex_capabilities` 返回实际开放的 MCP 工具名称，以及当前的控制、应用数据读取权限。两项权限独立：允许控制不会自动开启应用数据读取，允许读取也不会开放点击或修改。
+`flex_capabilities` 返回实际开放的 MCP 工具名称，以及当前的控制、应用数据读取权限。控制与应用数据读取权限独立；方法调用另外受「允许方法调用」开关控制。`arbitraryMethodInvocation` 仅在控制和方法调用两项开关都开启时为 true。
 
 `flex_network_detail`、`flex_sandbox_read`、`flex_defaults_get`、`flex_keychain_list` 需要应用数据读取权限。Cookie 工具只返回名称、域名等元数据；钥匙串工具只返回账户、服务、分组等元数据，不返回秘密值。
 
@@ -47,7 +47,31 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 - `flex_class_header` 接收类名 `name`；`start_line` 从 1 开始，`line_count` 为 1–120。返回 `next_line` 用于下一页。
 - `flex_set_view` 只修改当前视图的 `hidden` 或 `alpha`（0–1）。`flex_undo` 撤销本 MCP 运行时最近一次 `flex_set_view` 或 `flex_set_network_recording` 修改。
 
-手势开始前自动隐藏 FLEX 覆盖层。三指或四指长按可以重新唤出 FLEX 并关闭服务。原有运行时对路径、视图 ID、列表选择和触摸范围的限制继续生效；任意方法调用及原先仅供人工操作的入口没有新增执行接口。
+手势开始前自动隐藏 FLEX 覆盖层。三指或四指长按可以重新唤出 FLEX 并关闭服务。原有运行时对路径、视图 ID、列表选择和触摸范围的限制继续生效；方法调用使用独立的 `flex_invoke_method` 接口，不通过自动点击对象方法列表执行。
+
+## 调用 Objective-C 方法
+
+`flex_invoke_method` 支持固定参数数量的方法，并在主线程执行宿主代码。方法可能改变应用状态或导致宿主崩溃，耗时方法会阻塞界面。先通过 `flex_class_header` 或 `flex_class_info` 确认方法及参数。
+
+调用类方法时传 `class_name`，实例方法传当前视图 ID 或上次返回的对象 ID；两者都省略时使用当前选中对象。例如：
+
+```json
+{"class_name":"NSDate","selector":"date","arguments":[]}
+```
+
+返回结果中的 `object.id` 可用于下一次调用：
+
+```json
+{"id":"object.<上次返回的ID>","selector":"timeIntervalSince1970","arguments":[]}
+```
+
+`arguments` 按方法参数顺序填写。支持对象、整数、float/double、BOOL、Class 与 SEL；JSON null 表示对象 nil，数组和字典直接传入。引用已有对象时使用 `{"$ref":"对象ID"}`，引用类对象使用 `{"$class":"NSString"}`。返回值中 `executed` 表示方法已经执行，`value` 提供可表示为 JSON 的结果，`object` 提供对象返回值的引用。
+
+指针、Block、结构体、可变参数方法和内存管理方法不由此接口传递；alloc/init/new/copy 等所有权方法应改用已有实例或工厂方法。调用前检查参数个数、类型及数值范围，异常作为工具错误返回。
+
+`flex_release_object` 释放不再使用的返回对象 ID。关闭服务、撤销控制或方法调用权限、刷新令牌后，返回对象引用会清除；这不影响保存的监听配置和令牌。
+
+旧版 0.2.x 没有持久化访问令牌，因此升级后首次使用会创建并保存一个令牌；之后不会因重启而自动更换。钥匙串读写失败时页面会报告错误，不会临时生成替代令牌开启服务。
 
 ## 构建与验证
 
@@ -68,9 +92,11 @@ macOS 上可直接验证生产 HTTP/MCP 代码，无需启动真实 App：
 
 ```sh
 python3 scripts/flex-mcp/test_mcp.py
+python3 scripts/flex-mcp/test_preferences.py
+python3 scripts/flex-mcp/test_invocation.py
 ```
 
-测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、两项独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。实际截图、触摸和工具页导航效果需在注入目标 App 后确认。
+测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。测试还严格检查 annotations 的提示字段为 JSON 布尔值，验证重启沿用令牌、手动刷新使旧令牌失效，以及配置跨进程恢复。钥匙串测试使用隔离夹具，不访问用户真实钥匙串；方法适配测试调用真实的 Objective-C 测试类。实际截图、触摸、工具页导航和目标 App 方法的业务效果需在注入后确认。
 
 可选的官方 Python MCP SDK 互操作测试：
 

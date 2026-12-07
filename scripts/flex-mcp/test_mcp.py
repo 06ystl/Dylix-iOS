@@ -4,6 +4,7 @@ import http.client
 import json
 import pathlib
 import re
+import select
 import socket
 import subprocess
 import tempfile
@@ -40,12 +41,12 @@ class MCPTests(unittest.TestCase):
         cls.temp.cleanup()
 
     @contextlib.contextmanager
-    def server(self, control=False, data_read=False):
+    def server(self, control=False, data_read=False, methods=False):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        mode = ('control,' if control else '') + ('data' if data_read else 'read')
-        process = subprocess.Popen([str(self.binary), str(port), mode], stdout=subprocess.PIPE, text=True)
+        mode = ('control,' if control else '') + ('methods,' if methods else '') + ('data' if data_read else 'read')
+        process = subprocess.Popen([str(self.binary), str(port), mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             config = json.loads(process.stdout.readline())
             for _ in range(50):
@@ -54,11 +55,13 @@ class MCPTests(unittest.TestCase):
                         break
                 except OSError:
                     time.sleep(.02)
+            config['_process'] = process
             yield config
         finally:
             process.terminate()
             process.wait(timeout=5)
             process.stdout.close()
+            process.stdin.close()
 
     def request(self, config, body=None, method='POST', headers=None, raw=None):
         url = urlsplit(config['url'])
@@ -88,11 +91,14 @@ class MCPTests(unittest.TestCase):
             self.assertEqual((status, body), (202, None))
             tools = self.rpc(config, 'tools/list')['result']['tools']
             names = {t['name'] for t in tools}
-            self.assertEqual(len(names), 40)
+            self.assertEqual(len(names), 42)
             runtime = (PLUGIN / 'FLEXDylixRuntime.m').read_text()
             operations = set(re.findall(r'operation isEqual:@"([^"]+)"', runtime))
             self.assertTrue({tool_name(operation) for operation in operations}.issubset(names))
             self.assertTrue(all(t['inputSchema']['additionalProperties'] is False for t in tools))
+            for tool in tools:
+                for hint in ['readOnlyHint', 'destructiveHint', 'openWorldHint']:
+                    self.assertIs(type(tool['annotations'][hint]), bool, (tool['name'], hint))
             result = self.rpc(config, 'tools/call', {'name': 'flex_current'})['result']
             self.assertEqual(json.loads(result['content'][0]['text'])['operation'], 'current')
             result = self.rpc(config, 'tools/call', {'name': 'flex_capture_screen'})['result']
@@ -108,6 +114,35 @@ class MCPTests(unittest.TestCase):
             self.assertEqual(headers['Allow'], 'POST')
             self.assertEqual(self.request(config, {}, headers={'MCP-Protocol-Version': 'wrong'})[0], 400)
             self.assertEqual(self.request(config, {}, headers={'Content-Type': 'text/plain'})[0], 415)
+
+    def test_token_survives_restart_and_only_manual_rotation_revokes_it(self):
+        def command(config, text):
+            process = config['_process']
+            process.stdin.write(text + '\n')
+            process.stdin.flush()
+            self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'Native server did not acknowledge manual control')
+            updated = json.loads(process.stdout.readline())
+            self.assertNotIn('error', updated)
+            for _ in range(50):
+                try:
+                    url = urlsplit(updated['url'])
+                    with socket.create_connection((url.hostname, url.port), timeout=.1):
+                        return updated
+                except OSError:
+                    time.sleep(.02)
+            self.fail('Server did not resume listening')
+
+        with self.server() as config:
+            original = config['token']
+            restarted = command(config, 'restart')
+            self.assertEqual(restarted['token'], original)
+            self.assertIn('result', self.rpc(restarted, 'ping'))
+            rotated = command(config, 'rotate')
+            self.assertNotEqual(rotated['token'], original)
+            self.assertEqual(self.request(config, {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})[0], 401)
+            self.assertIn('result', self.rpc(rotated, 'ping'))
+            restarted_again = command(config, 'restart')
+            self.assertEqual(restarted_again['token'], rotated['token'])
 
     def test_invalid_rpc_and_parameters(self):
         with self.server() as config:
@@ -125,6 +160,7 @@ class MCPTests(unittest.TestCase):
                 {'name': 'flex_select_row', 'arguments': {'id': 'row', 'section': 0}},
                 {'name': 'flex_set_network_recording', 'arguments': {'enabled': 'true'}},
                 {'name': 'flex_capture_screen', 'arguments': {'surface': 'other'}},
+                {'name': 'flex_invoke_method', 'arguments': {'selector': 'description', 'arguments': 'bad'}},
             ]:
                 self.assertEqual(self.rpc(config, 'tools/call', params)['error']['code'], -32602)
 
@@ -163,7 +199,25 @@ class MCPTests(unittest.TestCase):
                 with self.subTest(operation=operation):
                     result = self.rpc(config, 'tools/call', {'name': tool_name(operation), 'arguments': arguments})['result']
                     self.assertFalse(result['isError'])
-                    self.assertEqual(json.loads(result['content'][0]['text']), {'operation': operation, 'arguments': arguments})
+                    expected = {'operation': operation, 'arguments': arguments}
+                    if operation == 'tool_catalog': expected['arbitraryMethodInvocation'] = False
+                    self.assertEqual(json.loads(result['content'][0]['text']), expected)
+
+    def test_method_invocation_has_an_independent_permission(self):
+        args = {'class_name': 'NSDate', 'selector': 'date', 'arguments': []}
+        for control, methods in [(True, False), (False, True)]:
+            with self.server(control=control, methods=methods) as config:
+                result = self.rpc(config, 'tools/call', {'name': 'flex_invoke_method', 'arguments': args})['result']
+                self.assertTrue(result['isError'])
+                caps = self.rpc(config, 'tools/call', {'name': 'flex_capabilities'})['result']
+                self.assertIs(json.loads(caps['content'][0]['text'])['arbitraryMethodInvocation'], False)
+        with self.server(control=True, methods=True) as config:
+            result = self.rpc(config, 'tools/call', {'name': 'flex_invoke_method', 'arguments': args})['result']
+            self.assertFalse(result['isError'])
+            self.assertEqual(json.loads(result['content'][0]['text'])['arguments'], args)
+            for name in ['flex_capabilities', 'flex_tool_catalog']:
+                result = self.rpc(config, 'tools/call', {'name': name})['result']
+                self.assertIs(json.loads(result['content'][0]['text'])['arbitraryMethodInvocation'], True)
 
     def test_app_data_permission_and_large_file_result(self):
         cases = {'network_detail': {'id': 'request'}, 'sandbox_read': {'path': 'log.txt'},

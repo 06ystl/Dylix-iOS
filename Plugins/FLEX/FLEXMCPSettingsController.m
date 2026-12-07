@@ -1,5 +1,6 @@
 #import "FLEXMCPSettingsController.h"
 #import "FLEXMCPServer.h"
+#import "FLEXMCPPreferences.h"
 #import "FLEXDylixRuntime.h"
 #import "FLEXManager.h"
 #import "FLEXManager+Private.h"
@@ -90,6 +91,7 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
             [server stop];
             server.allowsControl = NO;
             server.allowsAppDataRead = NO;
+            server.allowsMethodInvocation = NO;
         }];
     });
     return server;
@@ -99,19 +101,25 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
     [super viewDidLoad];
     self.title = @"FLEX MCP";
     self.server = [self.class sharedServer];
-    self.port = 8788;
-    self.address = @"127.0.0.1";
-    struct ifaddrs *interfaces = NULL;
-    if (getifaddrs(&interfaces) == 0) {
-        for (struct ifaddrs *entry = interfaces; entry; entry = entry->ifa_next) {
-            if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET || strcmp(entry->ifa_name, "en0")) continue;
-            char address[INET_ADDRSTRLEN];
-            if (inet_ntop(AF_INET, &((struct sockaddr_in *)entry->ifa_addr)->sin_addr, address, sizeof(address))) {
-                self.address = [NSString stringWithUTF8String:address]; break;
+    NSDictionary *saved = [FLEXMCPPreferences listenerFromDefaults:NSUserDefaults.standardUserDefaults];
+    self.port = saved[@"port"] ? [saved[@"port"] unsignedIntegerValue] : 8788;
+    self.address = saved[@"address"];
+    if (!self.address.length) {
+        self.address = @"127.0.0.1";
+        struct ifaddrs *interfaces = NULL;
+        if (getifaddrs(&interfaces) == 0) {
+            for (struct ifaddrs *entry = interfaces; entry; entry = entry->ifa_next) {
+                if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET || strcmp(entry->ifa_name, "en0")) continue;
+                char address[INET_ADDRSTRLEN];
+                if (inet_ntop(AF_INET, &((struct sockaddr_in *)entry->ifa_addr)->sin_addr, address, sizeof(address))) {
+                    self.address = [NSString stringWithUTF8String:address]; break;
+                }
             }
+            freeifaddrs(interfaces);
         }
-        freeifaddrs(interfaces);
     }
+    NSString *token = [FLEXMCPPreferences accessToken:nil];
+    if (token) [self.server useAccessToken:token];
     if (self.server.endpoint) {
         NSURL *endpoint = [NSURL URLWithString:self.server.endpoint];
         self.address = endpoint.host; self.port = endpoint.port.unsignedIntegerValue;
@@ -130,10 +138,10 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
 }
 - (void)refresh { if (!self.presentedViewController) [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == 0 ? 5 : 3; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == 0 ? 6 : 4; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section == 0 ? @"服务" : @"连接"; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return section == 0 ? @"仅控制当前 App。进入后台后服务停止；重新开启会生成新令牌。手势执行时会自动收起 FLEX。" : @"点击地址或令牌可复制。电脑与手机连接同一局域网，客户端使用 HTTP MCP 和 Bearer 令牌。";
+    return section == 0 ? @"仅控制当前 App。进入后台后服务停止，地址、端口和令牌会保留。手势执行时会自动收起 FLEX。" : @"点击地址或令牌可复制。令牌仅在手动刷新时更换，刷新后旧令牌立即失效。";
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -142,10 +150,12 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
     if (index.section == 0 && (index.row == 0 || index.row >= 3)) {
         BOOL service = index.row == 0;
         BOOL dataRead = index.row == 4;
-        cell.textLabel.text = service ? @"开启 MCP 服务" : dataRead ? @"允许读取应用数据" : @"允许控制";
+        BOOL methodInvocation = index.row == 5;
+        cell.textLabel.text = service ? @"开启 MCP 服务" : dataRead ? @"允许读取应用数据" : methodInvocation ? @"允许方法调用" : @"允许控制";
+        if (methodInvocation) cell.detailTextLabel.text = @"调用会执行 App 代码，可能修改数据或导致闪退。";
         UISwitch *toggle = [UISwitch new];
-        toggle.on = service ? [@[@"starting", @"running"] containsObject:self.server.state] : dataRead ? self.server.allowsAppDataRead : self.server.allowsControl;
-        [toggle addTarget:self action:service ? @selector(toggleService:) : dataRead ? @selector(toggleDataRead:) : @selector(toggleControl:) forControlEvents:UIControlEventValueChanged];
+        toggle.on = service ? [@[@"starting", @"running"] containsObject:self.server.state] : dataRead ? self.server.allowsAppDataRead : methodInvocation ? self.server.allowsMethodInvocation : self.server.allowsControl;
+        [toggle addTarget:self action:service ? @selector(toggleService:) : dataRead ? @selector(toggleDataRead:) : methodInvocation ? @selector(toggleMethodInvocation:) : @selector(toggleControl:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (index.section == 0 && index.row == 1) {
@@ -156,8 +166,8 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@:%lu", self.address, (unsigned long)self.port];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        cell.textLabel.text = @[@"MCP 地址", @"访问令牌", @"收起 FLEX，返回 App"][index.row];
-        cell.detailTextLabel.text = index.row == 0 ? (self.server.endpoint ?: @"开启服务后显示") : index.row == 1 ? (self.server.token ?: @"开启服务后生成") : nil;
+        cell.textLabel.text = @[@"MCP 地址", @"访问令牌", @"刷新访问令牌", @"收起 FLEX，返回 App"][index.row];
+        cell.detailTextLabel.text = index.row == 0 ? [self connectionAddress] : index.row == 1 ? (self.server.token ?: @"令牌读取失败，请开启服务重试") : nil;
     }
     return cell;
 }
@@ -169,6 +179,12 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
 - (void)toggleService:(UISwitch *)toggle {
     if (toggle.on) {
         NSError *error = nil;
+        NSString *token = [FLEXMCPPreferences accessToken:&error];
+        if (!token) { toggle.on = NO; [self message:error.localizedDescription]; return; }
+        [self.server useAccessToken:token];
+        if (![FLEXMCPPreferences saveAddress:self.address port:self.port defaults:NSUserDefaults.standardUserDefaults]) {
+            toggle.on = NO; [self message:@"监听配置保存失败，请重试"]; return;
+        }
         if (![self.server startAddress:self.address port:self.port error:&error]) [self message:error.localizedDescription];
     } else {
         [self.server stop];
@@ -177,11 +193,22 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
 }
 - (void)toggleControl:(UISwitch *)toggle { self.server.allowsControl = toggle.on; }
 - (void)toggleDataRead:(UISwitch *)toggle { self.server.allowsAppDataRead = toggle.on; }
+- (void)toggleMethodInvocation:(UISwitch *)toggle { self.server.allowsMethodInvocation = toggle.on; }
+- (NSString *)connectionAddress {
+    return self.server.endpoint ?: [NSString stringWithFormat:@"http://%@:%lu/mcp", self.address, (unsigned long)self.port];
+}
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
     if (index.section == 1) {
-        if (index.row == 2) { [FLEXManager.sharedManager hideExplorer]; return; }
-        NSString *text = index.row == 0 ? self.server.endpoint : self.server.token;
+        if (index.row == 3) { [FLEXManager.sharedManager hideExplorer]; return; }
+        if (index.row == 2) {
+            NSError *error = nil;
+            NSString *token = [FLEXMCPPreferences refreshAccessToken:&error];
+            if (!token) { [self message:error.localizedDescription]; return; }
+            [self.server useAccessToken:token];
+            [self refresh]; [self message:@"访问令牌已刷新，请更新客户端配置"]; return;
+        }
+        NSString *text = index.row == 0 ? [self connectionAddress] : self.server.token;
         if (text.length) { UIPasteboard.generalPasteboard.string = text; [self message:@"已复制"]; }
     } else if (index.row == 2) {
         if ([@[@"running", @"starting"] containsObject:self.server.state]) { [self message:@"请先关闭服务，再修改监听地址与端口"]; return; }
@@ -194,6 +221,9 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
             if (inet_pton(AF_INET, alert.textFields[0].text.UTF8String, &address) != 1 || !port.length ||
                 [port rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound || port.integerValue < 1024 || port.integerValue > 65535) {
                 [self message:@"地址或端口无效"]; return;
+            }
+            if (![FLEXMCPPreferences saveAddress:alert.textFields[0].text port:port.integerValue defaults:NSUserDefaults.standardUserDefaults]) {
+                [self message:@"监听配置保存失败，请重试"]; return;
             }
             self.address = alert.textFields[0].text; self.port = port.integerValue; [self refresh];
         }]];

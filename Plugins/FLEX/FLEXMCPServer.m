@@ -8,7 +8,7 @@ static NSDictionary *Tool(NSString *operation, NSString *description, NSDictiona
     return @{
         @"name": [operation hasPrefix:@"flex_"] ? operation : [@"flex_" stringByAppendingString:operation], @"description": description,
         @"inputSchema": @{@"type": @"object", @"properties": properties, @"required": required, @"additionalProperties": @NO},
-        @"annotations": @{@"readOnlyHint": @(readOnly), @"destructiveHint": @(!readOnly), @"openWorldHint": @NO}
+        @"annotations": @{@"readOnlyHint": readOnly ? @YES : @NO, @"destructiveHint": readOnly ? @NO : @YES, @"openWorldHint": @NO}
     };
 }
 
@@ -68,7 +68,10 @@ static NSArray<NSDictionary *> *Tools(void) {
                  @{@"id": idField, @"section": Field(@"integer"), @"row": Field(@"integer")}, @[@"id", @"section", @"row"], NO),
             Tool(@"set_search", @"Set the visible FLEX tool's native search field (at most 200 characters).", @{@"query": Field(@"string")}, @[@"query"], NO),
             Tool(@"flex_scroll", @"Scroll a visible FLEX-tool UIScrollView by its ID from flex_ui_state. pages must be greater than zero and at most 2.",
-                 @{@"id": idField, @"direction": @{@"type": @"string", @"enum": @[@"up", @"down", @"left", @"right"]}, @"pages": number}, @[@"id", @"direction", @"pages"], NO)
+                 @{@"id": idField, @"direction": @{@"type": @"string", @"enum": @[@"up", @"down", @"left", @"right"]}, @"pages": number}, @[@"id", @"direction", @"pages"], NO),
+            Tool(@"invoke_method", @"Invoke a fixed-arity Objective-C method. Use class_name for a class method, id for a current view/returned object, or omit both for the selected object. selector is required; arguments is a JSON array. Use {\"$ref\":\"object ID\"} or {\"$class\":\"ClassName\"} inside arguments for references. Supports objects, numeric scalars, BOOL, Class and SEL; pointer, block, struct and memory-management methods are unavailable. Requires Allow Control and Allow Method Invocation; the method executes app code and can change state or crash the host.",
+                 @{@"class_name": Field(@"string"), @"id": idField, @"selector": Field(@"string"), @"arguments": @{@"type": @"array", @"items": @{}}}, @[@"selector"], NO),
+            Tool(@"release_object", @"Release a retained object ID returned by invoke_method. References also expire when the service stops or method invocation is disabled.", @{@"id": idField}, @[@"id"], NO)
         ];
     });
     return tools;
@@ -87,6 +90,7 @@ static BOOL ValidArguments(NSDictionary *arguments, NSDictionary *schema) {
         NSString *type = field[@"type"];
         if ([type isEqual:@"string"] && ![value isKindOfClass:NSString.class]) return NO;
         if ([type isEqual:@"boolean"] && !IsBoolean(value)) return NO;
+        if ([type isEqual:@"array"] && ![value isKindOfClass:NSArray.class]) return NO;
         if ([@[@"number", @"integer"] containsObject:type]) {
             if (![value isKindOfClass:NSNumber.class] || IsBoolean(value) || !isfinite([value doubleValue])) return NO;
             if ([type isEqual:@"integer"] && floor([value doubleValue]) != [value doubleValue]) return NO;
@@ -135,7 +139,6 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
             weakSelf.state = state;
             if ([state isEqual:@"failed"]) {
                 weakSelf.endpoint = nil;
-                weakSelf.token = nil;
                 if (weakSelf.cancelPendingOperations) weakSelf.cancelPendingOperations();
             }
         };
@@ -152,7 +155,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         if (error) *error = [NSError errorWithDomain:@"FLEX.MCP" code:1 userInfo:@{NSLocalizedDescriptionKey: @"请选择本机或局域网 IPv4 地址"}];
         return NO;
     }
-    self.token = NSUUID.UUID.UUIDString;
+    if (!self.token.length) self.token = NSUUID.UUID.UUIDString;
     self.state = @"starting";
     if (![self.http startAddress:address port:port error:error]) { [self stop]; return NO; }
     self.endpoint = [self.http.origin stringByAppendingString:@"/mcp"];
@@ -164,12 +167,23 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     [self.http stop];
     self.state = @"stopped";
     self.endpoint = nil;
-    self.token = nil;
+}
+
+- (void)useAccessToken:(NSString *)token {
+    NSParameterAssert(token.length);
+    if ([self.token isEqual:token]) return;
+    if (self.cancelPendingOperations) self.cancelPendingOperations();
+    self.token = [token copy];
 }
 
 - (void)setAllowsControl:(BOOL)allowsControl {
     _allowsControl = allowsControl;
     if (!allowsControl && self.cancelPendingOperations) self.cancelPendingOperations();
+}
+
+- (void)setAllowsMethodInvocation:(BOOL)allowsMethodInvocation {
+    _allowsMethodInvocation = allowsMethodInvocation;
+    if (!allowsMethodInvocation && self.cancelPendingOperations) self.cancelPendingOperations();
 }
 
 - (void)handle:(NSDictionary *)request complete:(void (^)(NSDictionary *))complete {
@@ -220,7 +234,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         NSString *negotiated = [versions containsObject:params[@"protocolVersion"]] ? params[@"protocolVersion"] : @"2025-11-25";
         complete(DXRemoteResponse(200, RPCResult(identifier, @{
             @"protocolVersion": negotiated, @"capabilities": @{@"tools": @{@"listChanged": @NO}},
-            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.2.0"},
+            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.3.0"},
             @"instructions": @"Tools operate only inside the foreground injected app. Read the screen after actions. Coordinates use windowBounds in points. Control tools require Allow Control; flex_network_detail, flex_sandbox_read, flex_defaults_get and flex_keychain_list require Allow App Data Read. Use flex_tool_catalog -> flex_open_tool -> flex_ui_state for FLEX navigation."
         }))); return;
     }
@@ -236,8 +250,9 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     NSString *operation = [@[@"flex_ui_state", @"flex_scroll"] containsObject:tool[@"name"]] ? tool[@"name"] : [tool[@"name"] substringFromIndex:5];
     if ([operation isEqual:@"capabilities"]) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(@{
-            @"tools": [Tools() valueForKey:@"name"], @"controlEnabled": @(self.allowsControl),
-            @"appDataReadEnabled": @(self.allowsAppDataRead), @"arbitraryMethodInvocation": @NO
+            @"tools": [Tools() valueForKey:@"name"], @"controlEnabled": self.allowsControl ? @YES : @NO,
+            @"appDataReadEnabled": self.allowsAppDataRead ? @YES : @NO,
+            @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation ? @YES : @NO
         }, nil)))); return;
     }
     if (!self.allowsAppDataRead && [@[@"network_detail", @"sandbox_read", @"defaults_get", @"keychain_list"] containsObject:operation]) {
@@ -246,8 +261,16 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     if (!self.allowsControl && ![tool[@"annotations"][@"readOnlyHint"] boolValue]) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许控制”")))); return;
     }
+    if (!self.allowsMethodInvocation && [@[@"invoke_method", @"release_object"] containsObject:operation]) {
+        complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许方法调用”")))); return;
+    }
     @try {
         self.executor(operation, arguments, ^(NSDictionary *result, NSString *error) {
+            if ([operation isEqual:@"tool_catalog"] && result && !error) {
+                NSMutableDictionary *catalog = [result mutableCopy];
+                catalog[@"arbitraryMethodInvocation"] = self.allowsControl && self.allowsMethodInvocation ? @YES : @NO;
+                result = catalog;
+            }
             complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(result, error))));
         });
     } @catch (NSException *exception) {

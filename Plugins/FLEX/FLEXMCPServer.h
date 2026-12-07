@@ -12,9 +12,12 @@ typedef void (^FLEXMCPExecutor)(NSString *operation, NSDictionary *arguments, FL
 @property (nonatomic, readonly, nullable) NSString *token;
 @property (nonatomic) BOOL allowsControl;
 @property (nonatomic) BOOL allowsAppDataRead;
+@property (nonatomic) BOOL allowsMethodInvocation;
 @property (nonatomic, copy, nullable) dispatch_block_t cancelPendingOperations;
 - (instancetype)initWithExecutor:(FLEXMCPExecutor)executor;
 - (BOOL)startAddress:(NSString *)address port:(NSUInteger)port error:(NSError **)error;
+/// Replace only after the caller has saved the token successfully.
+- (void)useAccessToken:(NSString *)token;
 - (void)stop;
 @end
 

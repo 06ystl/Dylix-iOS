@@ -1,4 +1,6 @@
 #import "FLEXDylixRuntime.h"
+#import "FLEXMCPMethodInvoker.h"
+#import "FLEXRuntimeUtility.h"
 #import "FLEXNetworkRecorder.h"
 #import "FLEXNetworkObserver.h"
 #import "FLEXNetworkTransaction.h"
@@ -36,6 +38,7 @@ static NSDictionary *DXBody(NSData *body) {
 @property NSTimeInterval lastCaptureAt;
 @property FLEXDylixTouchDriver *touchDriver;
 @property NSUInteger inputGeneration;
+@property FLEXMCPMethodInvoker *methodInvoker;
 @end
 
 @implementation FLEXDylixRuntime
@@ -88,7 +91,7 @@ static NSDictionary *DXBody(NSData *body) {
  NSMutableArray *views=[NSMutableArray arrayWithObject:controller.view];NSUInteger scanned=0;
  while(views.count&&scanned++<1500){UIView *view=views.firstObject;[views removeObjectAtIndex:0];if([view isKindOfClass:UITableView.class]&&!view.hidden)return (UITableView *)view;[views addObjectsFromArray:view.subviews];}return nil;
 }
-- (void)cancelPendingInput {self.inputGeneration++;[self.touchDriver cancel];}
+- (void)cancelPendingInput {self.inputGeneration++;[self.touchDriver cancel];[self.methodInvoker clear];}
 - (void)performGesture:(NSDictionary *)arguments completion:(void (^)(NSDictionary *,NSString *))completion {
  if(!self.touchDriver)self.touchDriver=[FLEXDylixTouchDriver new];
  if(self.touchDriver.running){completion(nil,@"另一个触摸序列仍在进行");return;}
@@ -120,7 +123,16 @@ static NSDictionary *DXBody(NSData *body) {
   });
  }];
 }
-- (instancetype)init { if ((self=[super init])) { _views=[NSMapTable strongToWeakObjectsMapTable]; _viewIDs=[NSMapTable weakToStrongObjectsMapTable]; } return self; }
+- (instancetype)init {
+ if ((self=[super init])) {
+  _views=[NSMapTable strongToWeakObjectsMapTable]; _viewIDs=[NSMapTable weakToStrongObjectsMapTable];
+  __weak typeof(self) weakSelf=self;
+  _methodInvoker=[[FLEXMCPMethodInvoker alloc] initWithCall:^id(SEL selector,id target,NSArray *arguments,NSError **error){
+   return [FLEXRuntimeUtility performSelector:selector onObject:target withArguments:arguments error:error];
+  } resolver:^id(NSString *identifier){return [weakSelf.views objectForKey:identifier];}];
+ }
+ return self;
+}
 - (BOOL)isTargetWindow:(UIWindow *)window {
  if(!window||window.hidden||window.alpha<.01||window==FLEXManager.sharedManager.explorerWindow)return NO;
  for(NSString *name in @[@"FLEXWindow",@"FLEXDylixStatusWindow",@"FLEXDoKitFloatingWindow"]){Class cls=NSClassFromString(name);if(cls&&[window isKindOfClass:cls])return NO;}
@@ -321,6 +333,11 @@ static NSDictionary *DXBody(NSData *body) {
 - (NSDictionary *)execute:(NSString *)operation arguments:(NSDictionary *)arguments error:(NSString **)error {
  NSAssert(NSThread.isMainThread,@"FLEX runtime must run on main thread");
  if (![operation isKindOfClass:NSString.class] || ![arguments isKindOfClass:NSDictionary.class]) { if(error)*error=@"命令格式错误"; return nil; }
+ if([operation isEqual:@"invoke_method"])return [self.methodInvoker invoke:arguments selectedObject:self.selectedObject error:error];
+ if([operation isEqual:@"release_object"]){
+  if(![self.methodInvoker releaseObject:arguments[@"id"]]){if(error)*error=@"该方法返回对象 ID 已过期或不属于本会话";return nil;}
+  return @{@"released":@YES};
+ }
  if([operation isEqual:@"tool_catalog"])return @{@"tools":[self toolCatalog],@"arbitraryMethodInvocation":@NO};
  if([operation isEqual:@"gesture_capabilities"])return [FLEXDylixTouchDriver backendCapabilities];
  if([operation isEqual:@"input_text"]){
@@ -424,7 +441,7 @@ static NSDictionary *DXBody(NSData *body) {
   return @{@"tree":tree,@"count":@(count),@"truncated":@(count>=120),@"selectedObject":[self objectInfo:self.selectedObject],@"selectedInTree":@(selectedInTree),@"selectedAncestors":selected?[self ancestorsForView:selected]:@[],@"selectedSiblings":selected?[self siblingsForView:selected]:@[],@"interactiveAncestor":selected?[self interactiveAncestorForView:selected]:@{@"available":@NO}};
  }
  if ([operation isEqual:@"select_object"] || [operation isEqual:@"object_info"]) {
-  id object=arguments[@"id"]?[self.views objectForKey:arguments[@"id"]]:self.selectedObject;
+  id object=arguments[@"id"]?[self.methodInvoker objectForID:arguments[@"id"]]:self.selectedObject;
   if (!object) {if(error)*error=@"对象已释放或不在当前视图树中";return nil;}
   if ([operation isEqual:@"select_object"]) self.selectedObject=object;
   return [self objectInfo:object];
