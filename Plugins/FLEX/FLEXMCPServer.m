@@ -74,7 +74,9 @@ static NSArray<NSDictionary *> *Tools(void) {
                  @{@"id": idField, @"direction": @{@"type": @"string", @"enum": @[@"up", @"down", @"left", @"right"]}, @"pages": number}, @[@"id", @"direction", @"pages"], NO),
             Tool(@"invoke_method", @"Call selector on class_name/id/selection. JSON args; {$ref:id}/{$class:name} refs. Executes app code. No pointers, blocks, structs or ownership methods.",
                  @{@"class_name": Field(@"string"), @"id": idField, @"selector": Field(@"string"), @"arguments": @{@"type": @"array", @"items": @{}}}, @[@"selector"], NO),
-            Tool(@"release_object", @"Release invoke_method object ID.", @{@"id": idField}, @[@"id"], NO)
+            Tool(@"release_object", @"Release invoke_method object ID.", @{@"id": idField}, @[@"id"], NO),
+            Tool(@"cocos_status", @"Cocos JS engine/profile and frame readiness.", @{}, @[], YES),
+            Tool(@"cocos_eval", @"Evaluate synchronous JS in the existing Cocos context; returns String(result). Executes app code.", @{@"script": Field(@"string")}, @[@"script"], NO)
         ];
     });
     return tools;
@@ -94,7 +96,8 @@ static NSArray<NSDictionary *> *Groups(void) {
         @{@"id": @"network", @"title": @"网络", @"operations": @[@"network_list", @"network_detail", @"set_network_recording", @"undo"]},
         @{@"id": @"files", @"title": @"文件与数据库", @"operations": @[@"sandbox_list", @"sandbox_read", @"sqlite_query"]},
         @{@"id": @"storage", @"title": @"应用配置", @"operations": @[@"cookies_list", @"defaults_keys", @"defaults_get", @"keychain_list"]},
-        @{@"id": @"flex", @"title": @"FLEX 面板", @"operations": @[@"explorer_status", @"show_explorer", @"hide_explorer", @"tool_catalog", @"open_tool", @"navigate_back", @"dismiss_tool", @"flex_ui_state", @"select_row", @"set_search", @"flex_scroll"]}
+        @{@"id": @"flex", @"title": @"FLEX 面板", @"operations": @[@"explorer_status", @"show_explorer", @"hide_explorer", @"tool_catalog", @"open_tool", @"navigate_back", @"dismiss_tool", @"flex_ui_state", @"select_row", @"set_search", @"flex_scroll"]},
+        @{@"id": @"scripts", @"title": @"Cocos JavaScript", @"defaultEnabled": @NO, @"operations": @[@"cocos_status", @"cocos_eval"]}
     ]; });
     return groups;
 }
@@ -108,7 +111,7 @@ static BOOL NeedsDataRead(NSString *operation) {
     return [@[@"network_detail", @"sandbox_read", @"sqlite_query", @"defaults_get", @"keychain_list"] containsObject:operation];
 }
 static BOOL NeedsMethodInvocation(NSString *operation) {
-    return [@[@"invoke_method", @"release_object"] containsObject:operation];
+    return [@[@"invoke_method", @"release_object", @"cocos_eval"] containsObject:operation];
 }
 
 static BOOL IsBoolean(id value) {
@@ -167,7 +170,9 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     if ((self = [super init])) {
         _executor = [executor copy];
         _state = @"stopped";
-        _enabledToolGroups = [NSSet setWithArray:[Groups() valueForKey:@"id"]];
+        NSMutableSet *defaults = [NSMutableSet new];
+        for (NSDictionary *group in Groups()) if (!group[@"defaultEnabled"] || [group[@"defaultEnabled"] boolValue]) [defaults addObject:group[@"id"]];
+        _enabledToolGroups = defaults.copy;
         _http = [[DXRemoteHTTP alloc] initWithQueue:dispatch_get_main_queue()];
         __weak typeof(self) weakSelf = self;
         _http.stateChanged = ^(NSString *state) {
@@ -190,7 +195,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
     [valid intersectSet:[NSSet setWithArray:[Groups() valueForKey:@"id"]]];
     NSMutableSet *removed = [self.enabledToolGroups mutableCopy]; [removed minusSet:valid];
     _enabledToolGroups = valid.copy;
-    if ([removed intersectsSet:[NSSet setWithArray:@[@"screen", @"runtime", @"flex"]]] && self.cancelPendingOperations) self.cancelPendingOperations();
+    if ([removed intersectsSet:[NSSet setWithArray:@[@"screen", @"runtime", @"flex", @"scripts"]]] && self.cancelPendingOperations) self.cancelPendingOperations();
 }
 - (NSArray<NSDictionary *> *)toolsForClient {
     NSMutableArray *tools = [NSMutableArray new];
@@ -290,7 +295,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         NSString *negotiated = [versions containsObject:params[@"protocolVersion"]] ? params[@"protocolVersion"] : @"2025-11-25";
         complete(DXRemoteResponse(200, RPCResult(identifier, @{
             @"protocolVersion": negotiated, @"capabilities": @{@"tools": @{@"listChanged": @NO}},
-            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.5.0"},
+            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.6.0"},
             @"instructions": @"Foreground app only. Coordinates are window points. Phone switches select tools; reconnect after changes."
         }))); return;
     }
@@ -313,7 +318,8 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
             @"enabledToolGroups": [[self.enabledToolGroups allObjects] sortedArrayUsingSelector:@selector(compare:)],
             @"controlEnabled": self.allowsControl ? @YES : @NO,
             @"appDataReadEnabled": self.allowsAppDataRead ? @YES : @NO,
-            @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation && [self.enabledToolGroups containsObject:@"runtime"] ? @YES : @NO
+            @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation && [self.enabledToolGroups containsObject:@"runtime"] ? @YES : @NO,
+            @"javaScriptEvaluation": self.allowsControl && self.allowsMethodInvocation && [self.enabledToolGroups containsObject:@"scripts"] ? @YES : @NO
         }, nil)))); return;
     }
     if (!self.allowsAppDataRead && NeedsDataRead(operation)) {
@@ -323,7 +329,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许控制”")))); return;
     }
     if (!self.allowsMethodInvocation && NeedsMethodInvocation(operation)) {
-        complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许方法调用”")))); return;
+        complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许方法与脚本调用”")))); return;
     }
     @try {
         self.executor(operation, arguments, ^(NSDictionary *result, NSString *error) {

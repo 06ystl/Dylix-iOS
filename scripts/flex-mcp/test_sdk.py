@@ -46,7 +46,12 @@ async def main():
                         selected = await session.list_tools()
                         assert len(selected.tools) == 8
                         assert {t.name for t in selected.tools} == {'flex_capabilities', 'flex_network_list', 'flex_network_detail', 'flex_set_network_recording', 'flex_undo', 'flex_sandbox_list', 'flex_sandbox_read', 'flex_sqlite_query'}
-                        print('Official MCP SDK: full tools, group-filtered list and calls passed')
+                        fixture.manual(config, 'groups:scripts')
+                        script_tools = await session.list_tools()
+                        assert {t.name for t in script_tools.tools} == {'flex_capabilities', 'flex_cocos_status', 'flex_cocos_eval'}
+                        evaluated = await session.call_tool('flex_cocos_eval', {'script': 'JSON.stringify(cc.activity)'})
+                        assert not evaluated.isError
+                        print('Official MCP SDK: legacy tools, group filters and opt-in Cocos calls passed')
     finally:
         MCPTests.tearDownClass()
 

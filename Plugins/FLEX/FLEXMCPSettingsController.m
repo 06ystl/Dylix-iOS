@@ -1,6 +1,7 @@
 #import "FLEXMCPSettingsController.h"
 #import "FLEXMCPServer.h"
 #import "FLEXMCPPreferences.h"
+#import "FLEXMCPCocosBridge.h"
 #import "FLEXDylixRuntime.h"
 #import "FLEXManager.h"
 #import "FLEXManager+Private.h"
@@ -43,6 +44,8 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
             if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
                 complete(nil, @"请将目标 App 保持在前台并解锁设备"); return;
             }
+            if ([operation isEqual:@"cocos_status"]) { complete([FLEXMCPCocosBridge status], nil); return; }
+            if ([operation isEqual:@"cocos_eval"]) { [FLEXMCPCocosBridge evaluateScript:arguments[@"script"] completion:complete]; return; }
             if ([operation isEqual:@"explorer_status"]) { complete(ExplorerStatus(navigating), nil); return; }
             if (navigating) { complete(nil, @"FLEX 页面正在切换，请稍后重新读取 explorer_status"); return; }
             FLEXManager *manager = FLEXManager.sharedManager;
@@ -84,7 +87,7 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
             }
         }];
         server.cancelPendingOperations = ^{
-            navigationGeneration++; navigating = NO; [runtime cancelPendingInput];
+            navigationGeneration++; navigating = NO; [runtime cancelPendingInput]; [FLEXMCPCocosBridge cancel];
         };
         // A foreground app hosts the listener. Never keep a game alive in the background.
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -172,7 +175,7 @@ static NSDictionary *ExplorerStatus(BOOL navigating) {
         BOOL service = index.row == 0;
         BOOL dataRead = index.row == 4;
         BOOL methodInvocation = index.row == 5;
-        cell.textLabel.text = service ? @"开启 MCP 服务" : dataRead ? @"允许读取应用数据" : methodInvocation ? @"允许方法调用" : @"允许控制";
+        cell.textLabel.text = service ? @"开启 MCP 服务" : dataRead ? @"允许读取应用数据" : methodInvocation ? @"允许方法与脚本调用" : @"允许控制";
         if (methodInvocation) cell.detailTextLabel.text = @"调用会执行 App 代码，可能修改数据或导致闪退。";
         UISwitch *toggle = [UISwitch new];
         toggle.on = service ? [@[@"starting", @"running"] containsObject:self.server.state] : dataRead ? self.server.allowsAppDataRead : methodInvocation ? self.server.allowsMethodInvocation : self.server.allowsControl;

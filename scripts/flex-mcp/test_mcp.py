@@ -258,6 +258,23 @@ class MCPTests(unittest.TestCase):
                 result = self.rpc(config, 'tools/call', {'name': name})['result']
                 self.assertIs(json.loads(result['content'][0]['text'])['arbitraryMethodInvocation'], True)
 
+    def test_cocos_tools_are_opt_in_and_use_code_permission(self):
+        with self.server() as config:
+            def names(): return {tool['name'] for tool in self.rpc(config, 'tools/list')['result']['tools']}
+            self.assertNotIn('flex_cocos_status', names())
+            self.manual(config, 'groups:scripts')
+            self.assertEqual(names(), {'flex_capabilities', 'flex_cocos_status'})
+            args = {'script': 'JSON.stringify(cc.activity)'}
+            self.assertTrue(self.rpc(config, 'tools/call', {'name': 'flex_cocos_eval', 'arguments': args})['result']['isError'])
+            self.manual(config, 'permissions:control,methods')
+            self.assertIn('flex_cocos_eval', names())
+            result = self.rpc(config, 'tools/call', {'name': 'flex_cocos_eval', 'arguments': args})['result']
+            self.assertEqual(json.loads(result['content'][0]['text'])['arguments'], args)
+            caps = self.rpc(config, 'tools/call', {'name': 'flex_capabilities'})['result']
+            self.assertIs(json.loads(caps['content'][0]['text'])['javaScriptEvaluation'], True)
+            self.manual(config, 'groups:')
+            self.assertNotIn('flex_cocos_eval', names())
+
     def test_app_data_permission_and_large_file_result(self):
         cases = {'network_detail': {'id': 'request'}, 'sandbox_read': {'path': 'log.txt'},
                  'defaults_get': {'key': 'fixture'}, 'keychain_list': {}, 'sqlite_query': {'path': 'Documents/jsb.sqlite', 'sql': 'SELECT 1'}}

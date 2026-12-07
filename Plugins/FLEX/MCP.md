@@ -1,6 +1,6 @@
 # 在 FLEX 中连接 MCP 客户端
 
-将此分支编译的 FLEX 注入目标 App，打开 FLEX 的「全局」页面，进入 **FLEX MCP**。开启服务后，将页面上的 MCP 地址与访问令牌填入客户端。需要点击、滑动、输入或操作 FLEX 页面时，开启「允许控制」。读取网络请求正文、沙盒文件、NSUserDefaults 值或钥匙串账户元数据时，开启「允许读取应用数据」。调用 Objective-C 方法还需同时开启「允许控制」与「允许方法调用」。
+将此分支编译的 FLEX 注入目标 App，打开 FLEX 的「全局」页面，进入 **FLEX MCP**。开启服务后，将页面上的 MCP 地址与访问令牌填入客户端。需要点击、滑动、输入或操作 FLEX 页面时，开启「允许控制」。读取网络请求正文、沙盒文件、NSUserDefaults 值或钥匙串账户元数据时，开启「允许读取应用数据」。调用 Objective-C 方法还需同时开启「允许控制」与「允许方法与脚本调用」。
 
 例如在 Codex 的 MCP 配置中添加（替换地址与令牌）：
 
@@ -18,29 +18,29 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 
 ## 按开关减少客户端加载量
 
-在 FLEX MCP 的「工具分组」里按需选择：界面与交互、类与方法、网络、文件与数据库、应用配置、FLEX 面板。分组选择会保存；页面显示当前可用工具数量和工具列表大小。
+在 FLEX MCP 的「工具分组」里按需选择：界面与交互、类与方法、网络、文件与数据库、应用配置、FLEX 面板、Cocos JavaScript。分组选择会保存；页面显示当前可用工具数量和工具列表大小。
 
 只有分组已开启、对应权限也允许的工具，才会进入 `tools/list`。关闭后，旧客户端直接调用该工具也会收到停用提示。`flex_capabilities` 始终可用；撤销工具同时属于界面和网络分组，任一开启即可使用。
 
 **先选好分组和权限，再在 MCP 客户端重新连接或重新加载工具。** 服务使用无状态 HTTP，不主动推送工具列表变更，`listChanged=false`。客户端已缓存的旧列表不会因手机端开关而自动消失，压缩聊天历史也不会移除这些原生工具定义。
 
-例如只分析网络和 `jsb.sqlite`，关闭其余四个分组，只保留「网络」「文件与数据库」并开启「允许读取应用数据」：通常只加载 6 项；再允许控制录制与撤销时为 8 项。
+例如只分析网络和 `jsb.sqlite`，关闭其他分组，只保留「网络」「文件与数据库」并开启「允许读取应用数据」：通常只加载 6 项；再允许控制录制与撤销时为 8 项。
 
 同一组紧凑 JSON 测量结果（字节）：
 
 | 配置 | 工具数量 | 工具定义 JSON |
 | --- | ---: | ---: |
 | 旧版全部工具 | 43 | 16776 |
-| 新版全部开启 | 43 | 13480 |
+| 原有六组全部开启（JS 组关闭） | 43 | 13480 |
 | 新版权限默认关闭 | 19 | 5261 |
 | 仅网络和文件数据库，含录制控制 | 8 | 2791 |
 | 仅网络和文件数据库，只读 | 6 | 2248 |
 
 工具说明总字符数从 5080 减到 1806，初始化说明从 428 减到 105。具体通道容量还受客户端系统提示和其他 MCP 服务的工具定义影响。
 
-未保存分组选择时默认全开，保留原有功能范围；可以全部关闭，此时仅保留状态查询。权限关闭也会隐藏对应工具，例如未开启方法调用时不会公布 `flex_invoke_method`。工具名称和参数保持兼容。
+未保存分组选择时，原有六组默认开启，Cocos JavaScript 默认关闭；已保存的选择继续恢复。可以全部关闭，此时仅保留状态查询。权限关闭也会隐藏对应工具，例如未开启方法调用时不会公布 `flex_invoke_method`。工具名称和参数保持兼容。
 
-## 可选工具（最多 43 项）
+## 可选工具（最多 45 项）
 
 | 类别 | MCP 工具 |
 | --- | --- |
@@ -49,9 +49,10 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 | 运行时分析 | `flex_object_info`、`flex_select_object`、`flex_class_search`、`flex_class_info`、`flex_class_header`、`flex_runtime_images`、`flex_invoke_method`、`flex_release_object` |
 | 网络调试 | `flex_network_list`、`flex_network_detail`、`flex_set_network_recording` |
 | 应用数据 | `flex_cookies_list`、`flex_sandbox_list`、`flex_sandbox_read`、`flex_sqlite_query`、`flex_defaults_keys`、`flex_defaults_get`、`flex_keychain_list` |
+| Cocos JavaScript | `flex_cocos_status`、`flex_cocos_eval` |
 | FLEX 页面导航 | `flex_tool_catalog`、`flex_show_explorer`、`flex_hide_explorer`、`flex_open_tool`、`flex_navigate_back`、`flex_dismiss_tool`、`flex_ui_state`、`flex_select_row`、`flex_set_search`、`flex_scroll` |
 
-`flex_capabilities` 返回当前开放的 MCP 工具名称、已选分组，以及控制、应用数据读取权限。控制与应用数据读取权限独立；方法调用另外受「允许方法调用」开关控制。`arbitraryMethodInvocation` 仅在「类与方法」分组、控制和方法调用开关都开启时为 true。
+`flex_capabilities` 返回当前开放的 MCP 工具名称、已选分组，以及控制、应用数据读取权限。控制与应用数据读取权限独立；方法调用另外受「允许方法与脚本调用」开关控制。`arbitraryMethodInvocation` 仅在「类与方法」分组、控制和方法调用开关都开启时为 true。
 
 `flex_network_detail`、`flex_sandbox_read`、`flex_sqlite_query`、`flex_defaults_get`、`flex_keychain_list` 需要应用数据读取权限。Cookie 工具只返回名称、域名等元数据；钥匙串工具只返回账户、服务、分组等元数据，不返回秘密值。
 
@@ -127,6 +128,45 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 
 旧版 0.2.x 没有持久化访问令牌，因此升级后首次使用会创建并保存一个令牌；之后不会因重启而自动更换。钥匙串读写失败时页面会报告错误，不会临时生成替代令牌开启服务。
 
+## 在游戏现有 Cocos JS 上下文中求值
+
+开启「Cocos JavaScript」分组，以及「允许控制」「允许方法与脚本调用」，再重新连接 MCP 客户端。只开该分组时仅需加载状态查询、`flex_cocos_status` 和 `flex_cocos_eval` 三项工具。
+
+先调用 `flex_cocos_status`，检查 `supported`、`hookInstalled`、`available` 和 `reason`。首次调用会安装帧观察钩子，需要等下一次游戏帧后才能看到引擎就绪。
+
+`flex_cocos_eval` 的 `script` 是 JS 源码。例如：
+
+```json
+{"script":"JSON.stringify({version: cc.ENGINE_VERSION, scene: cc.director.getScene() && cc.director.getScene().name})"}
+```
+
+工具在**游戏已有的 JS 上下文**中执行，返回 `String(result)`，可用于 `typeof`、`Object.keys`，或对已定位对象用 `JSON.stringify` 取回 `actID` 和所需字段。对象路径需根据当前场景或模块实际定位，求值使用其中已经加载的模块和状态。
+
+实现排队到游戏 `MainLoop.doCaller:` 帧回调，检查现有引擎实例、有效标记和所属线程后，调用其原有 `se::ScriptEngine::evalString`。返回值不跨越 `se::Value` ABI，而是通过游戏已包含的 `jsb.reflection.callStaticMethod` 把 JSON 编码的字符串回传到原生桥，保留 Unicode 与 NUL。`executed=true` 表示求值已执行，`value` 为结果字符串。
+
+脚本最多 32768 UTF-8 字节，结果字符串最多 262144 字节；只支持同步结果，不等待 Promise。3 秒超时仅用于等待可用游戏帧，**不能中断已经运行的 JS**。脚本可能修改游戏状态或阻塞、崩溃宿主；先用简单只读表达式验证，失败后不要盲目重复有副作用的脚本。
+
+关闭服务、关闭 JS 分组、撤销代码执行权限或刷新令牌会取消尚未开始的排队求值；已经进入引擎的执行无法强制撤销。
+
+### 当前原生 ABI 适配范围
+
+当前只适配所提供的汉风幻想三国OL 2.8.5 原生二进制：
+
+- Cocos Creator 2.4.13，V8 8.0.426.16，arm64。
+- 可执行文件 UUID：`20A3842B-5F40-395E-8DE6-87BFEFE70A11`。
+- `evalString` RVA `0x21ffd8`，实例槽 RVA `0xee5d30`，游戏帧方法 RVA `0x198748`。
+- 引擎线程、Isolate 和有效标记偏移为 `0x180`、`0x90`、`0x1ac`；由目标指令与对应源码核对。
+
+游戏去掉了 Cocos C++ 导出名，因此按 UUID 和入口指令严格匹配，并检查 `MainLoop.doCaller:` 的地址与方法签名。其他构建、入口被改写或未知版本会报告不支持并停止求值。JS 热更新使用当前引擎中的已加载数据。
+
+可用原始 IPA 或提取的可执行文件复核：
+
+```sh
+python3 scripts/flex-mcp/verify_cocos_profile.py '/path/to/game.ipa'
+```
+
+对应源码：[ScriptEngine.cpp](https://github.com/cocos-creator/engine-native/blob/v2.4.13/cocos/scripting/js-bindings/jswrapper/v8/ScriptEngine.cpp)、[JavaScriptObjCBridge.mm](https://github.com/cocos-creator/engine-native/blob/v2.4.13/cocos/scripting/js-bindings/manual/JavaScriptObjCBridge.mm)。本机已通过 IPA 指令匹配、帧队列与回传夹具测试以及 iOS 构建；**尚未在真实游戏进程中完成求值验证**。
+
 ## 构建与验证
 
 真实插件源码位于 `Plugins/FLEX`，本次修改应用于这里；`DylixResources/FLEXProject` 是 App 随附的独立项目模板，未自动同步这项扩展。
@@ -149,9 +189,10 @@ python3 scripts/flex-mcp/test_mcp.py
 python3 scripts/flex-mcp/test_preferences.py
 python3 scripts/flex-mcp/test_invocation.py
 python3 scripts/flex-mcp/test_data.py
+python3 scripts/flex-mcp/test_cocos.py
 ```
 
-测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。测试还严格检查 annotations 的提示字段为 JSON 布尔值，验证重启沿用令牌、手动刷新使旧令牌失效、分组和权限过滤、工具定义大小预算，以及配置跨进程恢复。钥匙串测试使用隔离夹具，不访问用户真实钥匙串；方法适配测试调用真实的 Objective-C 测试类；数据读取测试验证 protobuf 字节还原、UTF-8 兼容、SQLite BLOB/WAL、禁止写入及查询限额。实际截图、触摸、工具页导航和目标 App 方法的业务效果需在注入后确认。
+测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。测试还严格检查 annotations 的提示字段为 JSON 布尔值，验证重启沿用令牌、手动刷新使旧令牌失效、分组和权限过滤、工具定义大小预算，以及配置跨进程恢复。钥匙串测试使用隔离夹具，不访问用户真实钥匙串；方法适配测试调用真实的 Objective-C 测试类；数据读取测试验证 protobuf 字节还原、UTF-8 兼容、SQLite BLOB/WAL、禁止写入及查询限额。Cocos 测试用单个独立测试 VM 验证帧队列、上下文复用、字符串和异常回传；JavaScriptCore 仅用于测试，发布模块调用游戏自己的 V8。实际截图、触摸、工具页导航、目标 App 方法和 JS 求值的业务效果需在注入后确认。
 
 可选的官方 Python MCP SDK 互操作测试：
 
