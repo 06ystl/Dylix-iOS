@@ -45,12 +45,15 @@ static NSArray<NSDictionary *> *Tools(void) {
                  @{@"name": Field(@"string"), @"start_line": Field(@"integer"), @"line_count": Field(@"integer")}, @[@"name"], YES),
             Tool(@"runtime_images", @"List loaded Objective-C runtime images, optionally filtered by query.", @{@"query": Field(@"string")}, @[], YES),
             Tool(@"network_list", @"List up to 50 recorded HTTP requests. Use each request ID with network_detail.", @{}, @[], YES),
-            Tool(@"network_detail", @"Read a recorded request and response, including available text bodies. Requires Allow App Data Read.", @{@"id": idField}, @[@"id"], YES),
+            Tool(@"network_detail", @"Read a cached HTTP request/response body, including binary protobuf bytes. body_encoding is auto (UTF-8 or Base64), utf8, base64 or hex. request_offset/response_offset are separate byte cursors; body_limit is 1–131072 bytes (default 16384). Requires Allow App Data Read.",
+                 @{@"id": idField, @"body_encoding": @{@"type": @"string", @"enum": @[@"auto", @"utf8", @"base64", @"hex"]}, @"body_limit": Field(@"integer"), @"request_offset": Field(@"integer"), @"response_offset": Field(@"integer")}, @[@"id"], YES),
             Tool(@"set_network_recording", @"Enable or disable the existing FLEX network recorder. This change can be undone.", @{@"enabled": Field(@"boolean")}, @[@"enabled"], NO),
             Tool(@"cookies_list", @"List cookie names, domains and expiry metadata. Cookie values are not returned.", @{}, @[], YES),
             Tool(@"sandbox_list", @"List a directory relative to the target app's sandbox. Omit path for its root.", @{@"path": Field(@"string")}, @[], YES),
-            Tool(@"sandbox_read", @"Read UTF-8 text relative to the target app's sandbox. offset and limit are bytes; limit is at most 524288 (default 131072). tail=true reads the end and cannot be combined with offset. Requires Allow App Data Read.",
-                 @{@"path": Field(@"string"), @"offset": Field(@"integer"), @"limit": Field(@"integer"), @"tail": Field(@"boolean")}, @[@"path"], YES),
+            Tool(@"sandbox_read", @"Read a target-app sandbox file. encoding defaults to utf8; use base64 or hex for binary files such as SQLite. offset and limit are bytes; limit is at most 524288 (default 131072). Follow next_offset to reconstruct a file. tail=true cannot be combined with offset. Requires Allow App Data Read.",
+                 @{@"path": Field(@"string"), @"encoding": @{@"type": @"string", @"enum": @[@"utf8", @"base64", @"hex"]}, @"offset": Field(@"integer"), @"limit": Field(@"integer"), @"tail": Field(@"boolean")}, @[@"path"], YES),
+            Tool(@"sqlite_query", @"Query a SQLite database relative to the app sandbox, including current WAL data. Supply one read-only SQL statement; parameters is an optional positional array (string/number/null or {\"base64\":\"...\"} for BLOB). SELECT and schema-introspection PRAGMAs are supported; writes, ATTACH and extensions are blocked. limit is 1–500 rows (default 100); follow next_offset with a stable ORDER BY. BLOB/oversized cells return Base64, totalBytes and truncated; use SQL substr for larger values. Queries have a 0.5-second work budget. Requires Allow App Data Read.",
+                 @{@"path": Field(@"string"), @"sql": Field(@"string"), @"parameters": @{@"type": @"array", @"items": @{}}, @"offset": Field(@"integer"), @"limit": Field(@"integer")}, @[@"path", @"sql"], YES),
             Tool(@"defaults_keys", @"List up to 100 NSUserDefaults keys without their values.", @{}, @[], YES),
             Tool(@"defaults_get", @"Read an NSUserDefaults value by key. Requires Allow App Data Read.", @{@"key": Field(@"string")}, @[@"key"], YES),
             Tool(@"keychain_list", @"List keychain account/service/group metadata; secret values are not returned. Requires Allow App Data Read.", @{}, @[], YES),
@@ -234,8 +237,8 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
         NSString *negotiated = [versions containsObject:params[@"protocolVersion"]] ? params[@"protocolVersion"] : @"2025-11-25";
         complete(DXRemoteResponse(200, RPCResult(identifier, @{
             @"protocolVersion": negotiated, @"capabilities": @{@"tools": @{@"listChanged": @NO}},
-            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.3.0"},
-            @"instructions": @"Tools operate only inside the foreground injected app. Read the screen after actions. Coordinates use windowBounds in points. Control tools require Allow Control; flex_network_detail, flex_sandbox_read, flex_defaults_get and flex_keychain_list require Allow App Data Read. Use flex_tool_catalog -> flex_open_tool -> flex_ui_state for FLEX navigation."
+            @"serverInfo": @{@"name": @"FLEX MCP", @"version": @"0.4.0"},
+            @"instructions": @"Tools operate only inside the foreground injected app. Read the screen after actions. Coordinates use windowBounds in points. Control tools require Allow Control; flex_network_detail, flex_sandbox_read, flex_sqlite_query, flex_defaults_get and flex_keychain_list require Allow App Data Read. Method calls additionally require Allow Method Invocation. Use flex_tool_catalog -> flex_open_tool -> flex_ui_state for FLEX navigation."
         }))); return;
     }
     if ([method isEqual:@"ping"]) { complete(DXRemoteResponse(200, RPCResult(identifier, @{}))); return; }
@@ -255,7 +258,7 @@ static NSDictionary *ToolResult(NSDictionary *result, NSString *error) {
             @"arbitraryMethodInvocation": self.allowsControl && self.allowsMethodInvocation ? @YES : @NO
         }, nil)))); return;
     }
-    if (!self.allowsAppDataRead && [@[@"network_detail", @"sandbox_read", @"defaults_get", @"keychain_list"] containsObject:operation]) {
+    if (!self.allowsAppDataRead && [@[@"network_detail", @"sandbox_read", @"sqlite_query", @"defaults_get", @"keychain_list"] containsObject:operation]) {
         complete(DXRemoteResponse(200, RPCResult(identifier, ToolResult(nil, @"请在手机 FLEX MCP 页面开启“允许读取应用数据”")))); return;
     }
     if (!self.allowsControl && ![tool[@"annotations"][@"readOnlyHint"] boolValue]) {

@@ -16,7 +16,7 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 
 服务运行在被注入的 App 中，不需要 Dylix 主 App、另一套模型 API 或 Mac 转发进程。进入后台后服务停止；返回前台需重新开启。访问令牌存入钥匙串，服务和游戏重启都继续使用原令牌；只有点击「刷新访问令牌」才会更换，旧令牌随即失效，需更新客户端配置。主动关闭服务或撤销控制权限会取消尚未结束的触摸。服务使用局域网 HTTP，访问令牌应仅提供给可信客户端。
 
-## 42 项工具
+## 43 项工具
 
 | 类别 | MCP 工具 |
 | --- | --- |
@@ -24,12 +24,12 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 | 界面操作 | `flex_gesture`、`flex_input_text`、`flex_activate_control`、`flex_set_control_value`、`flex_scroll_view`、`flex_set_view`、`flex_undo` |
 | 运行时分析 | `flex_object_info`、`flex_select_object`、`flex_class_search`、`flex_class_info`、`flex_class_header`、`flex_runtime_images`、`flex_invoke_method`、`flex_release_object` |
 | 网络调试 | `flex_network_list`、`flex_network_detail`、`flex_set_network_recording` |
-| 应用数据 | `flex_cookies_list`、`flex_sandbox_list`、`flex_sandbox_read`、`flex_defaults_keys`、`flex_defaults_get`、`flex_keychain_list` |
+| 应用数据 | `flex_cookies_list`、`flex_sandbox_list`、`flex_sandbox_read`、`flex_sqlite_query`、`flex_defaults_keys`、`flex_defaults_get`、`flex_keychain_list` |
 | FLEX 页面导航 | `flex_tool_catalog`、`flex_show_explorer`、`flex_hide_explorer`、`flex_open_tool`、`flex_navigate_back`、`flex_dismiss_tool`、`flex_ui_state`、`flex_select_row`、`flex_set_search`、`flex_scroll` |
 
 `flex_capabilities` 返回实际开放的 MCP 工具名称，以及当前的控制、应用数据读取权限。控制与应用数据读取权限独立；方法调用另外受「允许方法调用」开关控制。`arbitraryMethodInvocation` 仅在控制和方法调用两项开关都开启时为 true。
 
-`flex_network_detail`、`flex_sandbox_read`、`flex_defaults_get`、`flex_keychain_list` 需要应用数据读取权限。Cookie 工具只返回名称、域名等元数据；钥匙串工具只返回账户、服务、分组等元数据，不返回秘密值。
+`flex_network_detail`、`flex_sandbox_read`、`flex_sqlite_query`、`flex_defaults_get`、`flex_keychain_list` 需要应用数据读取权限。Cookie 工具只返回名称、域名等元数据；钥匙串工具只返回账户、服务、分组等元数据，不返回秘密值。
 
 ### 打开并检查 FLEX 工具页
 
@@ -43,11 +43,41 @@ http_headers = { Authorization = "Bearer <手机页面上的访问令牌>" }
 
 ### 读取文件、头文件与撤销修改
 
-- `flex_sandbox_read` 的 `path` 相对于目标 App 沙盒，只读取 UTF-8 文本。`offset`、`limit` 是字节数，默认单次 131072 字节，上限 524288 字节。使用返回的 `next_offset` 继续读取；`tail=true` 读取末尾，不能与 `offset` 同用。
+- `flex_sandbox_read` 的 `path` 相对于目标 App 沙盒，默认保持 UTF-8 文本读取；二进制文件可指定 `encoding=base64` 或 `encoding=hex`。`offset`、`limit` 是字节数，默认单次 131072 字节，上限 524288 字节。使用返回的 `next_offset` 继续读取；`tail=true` 读取末尾，不能与 `offset` 同用。
 - `flex_class_header` 接收类名 `name`；`start_line` 从 1 开始，`line_count` 为 1–120。返回 `next_line` 用于下一页。
 - `flex_set_view` 只修改当前视图的 `hidden` 或 `alpha`（0–1）。`flex_undo` 撤销本 MCP 运行时最近一次 `flex_set_view` 或 `flex_set_network_recording` 修改。
 
 手势开始前自动隐藏 FLEX 覆盖层。三指或四指长按可以重新唤出 FLEX 并关闭服务。原有运行时对路径、视图 ID、列表选择和触摸范围的限制继续生效；方法调用使用独立的 `flex_invoke_method` 接口，不通过自动点击对象方法列表执行。
+
+## 读取 protobuf body 与 SQLite 本地存储
+
+网络请求详情现在可直接取回二进制字节。例如向 `flex_network_detail` 传入：
+
+```json
+{"id":"请求ID","body_encoding":"base64","response_offset":0,"body_limit":65536}
+```
+
+从 `responseBody.base64` 解码原始字节，使用返回的 `next_offset` 作为下次的 `response_offset`；请求体使用独立的 `request_offset`。`body_limit` 默认 16384 字节，上限 131072 字节；也支持 `hex`。默认 `auto` 会返回可用的 UTF-8 文本，二进制自动返回 Base64。只有当前 FLEX 缓存中的 body 可读取，`available=false` 时需要重新录制请求。原始 protobuf 字节的字段含义仍由对应协议定义决定。
+
+读取 `Documents/jsb.sqlite` 的原始文件字节时使用 `flex_sandbox_read`：
+
+```json
+{"path":"Documents/jsb.sqlite","encoding":"base64","offset":0,"limit":131072}
+```
+
+按 `next_offset` 翻页，把各页 Base64 分别解码后拼接。二进制模式不会跳过或裁剪 UTF-8 边界字节。
+
+分析正在使用的数据库时，优先使用 `flex_sqlite_query`；SQLite 连接会包含 WAL 中已提交的记录，单独读取主数据库文件不包含这些 WAL 内容。先查看表结构：
+
+```json
+{"path":"Documents/jsb.sqlite","sql":"SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name"}
+```
+
+再按实际表名查询，也可用 `PRAGMA table_info(表名)` 查看列。参数通过 `parameters` 绑定到 SQL 中的 `?`，例如 `SELECT value FROM storage WHERE key=?` 对应 `parameters=["目标键"]`；此处 `storage` 和列名仅为示例。
+
+返回 `columns` 与按列顺序排列的 `rows`，保留 SQLite 的整数、实数、文本和 NULL 类型。BLOB 返回 `base64`、`totalBytes`、`bytesRead` 和 `truncated`。单元格超过 65536 字节时也以带类型、截断标记的 Base64 前缀返回；完整字节可用 `substr(CAST(列 AS BLOB), 起始字节+1, 长度)` 分段查询。
+
+查询使用只读连接与 SQLite 授权回调，仅执行一条只读语句；写入、附加数据库及加载扩展不开放。每次默认最多 100 行，`limit` 上限 500 行，结果内容约 512 KiB，计算预算 0.5 秒。返回 `next_offset`、`has_more` 用于继续读取。跨次查询不共享快照，分页应使用稳定的 `ORDER BY`，或按主键条件继续查询。
 
 ## 调用 Objective-C 方法
 
@@ -94,9 +124,10 @@ macOS 上可直接验证生产 HTTP/MCP 代码，无需启动真实 App：
 python3 scripts/flex-mcp/test_mcp.py
 python3 scripts/flex-mcp/test_preferences.py
 python3 scripts/flex-mcp/test_invocation.py
+python3 scripts/flex-mcp/test_data.py
 ```
 
-测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。测试还严格检查 annotations 的提示字段为 JSON 布尔值，验证重启沿用令牌、手动刷新使旧令牌失效，以及配置跨进程恢复。钥匙串测试使用隔离夹具，不访问用户真实钥匙串；方法适配测试调用真实的 Objective-C 测试类。实际截图、触摸、工具页导航和目标 App 方法的业务效果需在注入后确认。
+测试通过本地 TCP 请求覆盖初始化、工具发现、调用、截图内容、令牌校验、Origin 校验、输入错误、独立权限、大段中文输入、新增工具参数转发及大文件结果。测试的运行时使用固定数据；HTTP 测试还对照源码检查所有已有运行时操作都已提供 MCP 工具。测试还严格检查 annotations 的提示字段为 JSON 布尔值，验证重启沿用令牌、手动刷新使旧令牌失效，以及配置跨进程恢复。钥匙串测试使用隔离夹具，不访问用户真实钥匙串；方法适配测试调用真实的 Objective-C 测试类；数据读取测试验证 protobuf 字节还原、UTF-8 兼容、SQLite BLOB/WAL、禁止写入及查询限额。实际截图、触摸、工具页导航和目标 App 方法的业务效果需在注入后确认。
 
 可选的官方 Python MCP SDK 互操作测试：
 

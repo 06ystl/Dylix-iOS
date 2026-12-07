@@ -22,7 +22,7 @@ async def main():
                         initialized = await session.initialize()
                         assert initialized.serverInfo.name == 'FLEX MCP'
                         tools = await session.list_tools()
-                        assert len(tools.tools) == 42
+                        assert len(tools.tools) == 43
                         current = await session.call_tool('flex_current', {})
                         assert not current.isError
                         assert json.loads(current.content[0].text)['operation'] == 'current'
@@ -36,11 +36,13 @@ async def main():
                             ('flex_open_tool', {'tool_id': 'extension.headers'}),
                             ('flex_set_view', {'id': 'view', 'alpha': .5}),
                             ('flex_invoke_method', {'class_name': 'NSDate', 'selector': 'date', 'arguments': []}),
+                            ('flex_network_detail', {'id': 'request', 'body_encoding': 'base64', 'response_offset': 1}),
+                            ('flex_sqlite_query', {'path': 'Documents/jsb.sqlite', 'sql': 'SELECT value FROM storage WHERE key=?', 'parameters': ['key']}),
                         ]:
                             assert not (await session.call_tool(name, args)).isError
                         large = await session.call_tool('flex_sandbox_read', {'path': 'large.txt', 'limit': 524288})
                         assert len(json.loads(large.content[0].text)['text']) == 400000
-                        print('Official MCP SDK: 42 tools, runtime/data/navigation calls and large file response passed')
+                        print('Official MCP SDK: 43 tools, binary/SQLite arguments and large file response passed')
     finally:
         MCPTests.tearDownClass()
 

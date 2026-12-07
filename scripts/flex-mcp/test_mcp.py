@@ -91,7 +91,7 @@ class MCPTests(unittest.TestCase):
             self.assertEqual((status, body), (202, None))
             tools = self.rpc(config, 'tools/list')['result']['tools']
             names = {t['name'] for t in tools}
-            self.assertEqual(len(names), 42)
+            self.assertEqual(len(names), 43)
             runtime = (PLUGIN / 'FLEXDylixRuntime.m').read_text()
             operations = set(re.findall(r'operation isEqual:@"([^"]+)"', runtime))
             self.assertTrue({tool_name(operation) for operation in operations}.issubset(names))
@@ -161,6 +161,8 @@ class MCPTests(unittest.TestCase):
                 {'name': 'flex_set_network_recording', 'arguments': {'enabled': 'true'}},
                 {'name': 'flex_capture_screen', 'arguments': {'surface': 'other'}},
                 {'name': 'flex_invoke_method', 'arguments': {'selector': 'description', 'arguments': 'bad'}},
+                {'name': 'flex_network_detail', 'arguments': {'id': 'request', 'body_encoding': 'raw'}},
+                {'name': 'flex_sqlite_query', 'arguments': {'path': 'Documents/jsb.sqlite', 'sql': 'SELECT 1', 'parameters': 'bad'}},
             ]:
                 self.assertEqual(self.rpc(config, 'tools/call', params)['error']['code'], -32602)
 
@@ -183,10 +185,11 @@ class MCPTests(unittest.TestCase):
             'tool_catalog': {}, 'object_info': {'id': 'view'}, 'select_object': {'id': 'view'},
             'class_search': {'query': 'UIView'}, 'class_info': {'name': 'UIView'},
             'class_header': {'name': 'UIView', 'start_line': 1, 'line_count': 80},
-            'runtime_images': {'query': 'UIKit'}, 'network_list': {}, 'network_detail': {'id': 'request'},
+            'runtime_images': {'query': 'UIKit'}, 'network_list': {}, 'network_detail': {'id': 'request', 'body_encoding': 'base64', 'response_offset': 2, 'body_limit': 1024},
             'set_network_recording': {'enabled': True}, 'cookies_list': {},
             'sandbox_list': {'path': 'Documents'},
-            'sandbox_read': {'path': 'Documents/log.txt', 'offset': 0, 'limit': 131072},
+            'sandbox_read': {'path': 'Documents/log.txt', 'offset': 0, 'limit': 131072, 'encoding': 'hex'},
+            'sqlite_query': {'path': 'Documents/jsb.sqlite', 'sql': 'SELECT value FROM storage WHERE key=?', 'parameters': ['key'], 'limit': 10, 'offset': 0},
             'defaults_keys': {}, 'defaults_get': {'key': 'fixture'}, 'keychain_list': {},
             'set_view': {'id': 'view', 'hidden': False, 'alpha': .4}, 'undo': {},
             'explorer_status': {}, 'show_explorer': {}, 'hide_explorer': {},
@@ -221,7 +224,7 @@ class MCPTests(unittest.TestCase):
 
     def test_app_data_permission_and_large_file_result(self):
         cases = {'network_detail': {'id': 'request'}, 'sandbox_read': {'path': 'log.txt'},
-                 'defaults_get': {'key': 'fixture'}, 'keychain_list': {}}
+                 'defaults_get': {'key': 'fixture'}, 'keychain_list': {}, 'sqlite_query': {'path': 'Documents/jsb.sqlite', 'sql': 'SELECT 1'}}
         with self.server(control=True) as config:
             caps = self.rpc(config, 'tools/call', {'name': 'flex_capabilities'})['result']
             self.assertFalse(json.loads(caps['content'][0]['text'])['appDataReadEnabled'])

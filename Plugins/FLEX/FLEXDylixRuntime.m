@@ -1,5 +1,6 @@
 #import "FLEXDylixRuntime.h"
 #import "FLEXMCPMethodInvoker.h"
+#import "FLEXMCPData.h"
 #import "FLEXRuntimeUtility.h"
 #import "FLEXNetworkRecorder.h"
 #import "FLEXNetworkObserver.h"
@@ -25,11 +26,7 @@ static NSString *DXShort(NSString *text, NSUInteger limit) {
 }
 static NSString *DXClass(id object) { return object?NSStringFromClass([object class]):@"无"; }
 static NSString *DXClassImage(Class cls) {const char *path=cls?class_getImageName(cls):NULL;return path?DXShort([NSString stringWithUTF8String:path],512):@"";}
-static NSDictionary *DXBody(NSData *body) {
- if (!body.length) return @{@"available":@NO};
- NSUInteger length=MIN(body.length,16384);NSString *text=[[NSString alloc]initWithData:[body subdataWithRange:NSMakeRange(0,length)] encoding:NSUTF8StringEncoding];
- return text?@{@"available":@YES,@"text":text,@"totalBytes":@(body.length),@"truncated":@(body.length>length)}:@{@"available":@YES,@"binary":@YES,@"totalBytes":@(body.length)};
-}
+
 
 @interface FLEXDylixRuntime ()
 @property NSMapTable<NSString *, id> *views;
@@ -476,8 +473,11 @@ static NSDictionary *DXBody(NSData *body) {
     row[@"url"]=DXShort(url.absoluteString,2048);
     row[@"requestContentType"]=DXShort([item.request valueForHTTPHeaderField:@"Content-Type"],120);
     row[@"responseContentType"]=DXShort(item.response.MIMEType,120);
-    row[@"requestBody"]=DXBody(item.cachedRequestBody);
-    row[@"responseBody"]=DXBody([FLEXNetworkRecorder.defaultRecorder cachedResponseBodyForTransaction:item]);
+    NSDictionary *requestBody=[FLEXMCPData networkBody:item.cachedRequestBody options:arguments offsetKey:@"request_offset" error:error];
+    if(!requestBody)return nil;
+    NSDictionary *responseBody=[FLEXMCPData networkBody:[FLEXNetworkRecorder.defaultRecorder cachedResponseBodyForTransaction:item] options:arguments offsetKey:@"response_offset" error:error];
+    if(!responseBody)return nil;
+    row[@"requestBody"]=requestBody;row[@"responseBody"]=responseBody;
    }
    [rows addObject:row];if([operation isEqual:@"network_detail"]||rows.count>=50)break;
   }
@@ -495,34 +495,12 @@ static NSDictionary *DXBody(NSData *body) {
   for(NSString *name in names){if(items.count>=100)break;NSString *child=[path stringByAppendingPathComponent:name];NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:child error:nil];[items addObject:@{@"name":name,@"directory":@([attrs[NSFileType] isEqual:NSFileTypeDirectory]),@"size":attrs[NSFileSize]?:@0}];}
   return @{@"path":relative,@"items":items,@"truncated":@(names.count>items.count)};
  }
- if ([operation isEqual:@"sandbox_read"]) {
+ if ([operation isEqual:@"sandbox_read"] || [operation isEqual:@"sqlite_query"]) {
   NSString *relative=arguments[@"path"],*path=[self safePath:relative directory:NO];
   if(!path){if(error)*error=@"文件不存在或不在当前 App 沙盒内";return nil;}
-  for(NSString *key in @[@"offset",@"limit"]){id n=arguments[key];if(n&&(![n isKindOfClass:NSNumber.class]||!isfinite([n doubleValue])||[n doubleValue]<0||floor([n doubleValue])!=[n doubleValue]||[n doubleValue]>9007199254740991.0)){if(error)*error=@"offset / limit 必须是非负整数字节数";return nil;}}
-  NSUInteger limit=arguments[@"limit"]?[arguments[@"limit"] unsignedIntegerValue]:128*1024;
-  if(!limit||limit>512*1024){if(error)*error=@"单次读取范围为 1–524288 字节；更大文件请分页读取";return nil;}
-  if(arguments[@"tail"]&&![arguments[@"tail"] isKindOfClass:NSNumber.class]){if(error)*error=@"tail 必须是布尔值";return nil;}
-  if([arguments[@"tail"] boolValue]&&arguments[@"offset"]){if(error)*error=@"tail 与 offset 不能同时使用";return nil;}
-  NSError *failure=nil;NSFileHandle *file=[NSFileHandle fileHandleForReadingFromURL:[NSURL fileURLWithPath:path] error:&failure];
-  if(!file){if(error)*error=@"文件无法打开";return nil;}
-  unsigned long long size=0,start=0;NSData *data=nil;
-  @try{size=[file seekToEndOfFile];start=[arguments[@"tail"] boolValue]?(size>limit?size-limit:0):[arguments[@"offset"] unsignedLongLongValue];
-   if(start>size){[file closeFile];if(error)*error=@"offset 超过文件大小，文件可能已轮转或截短；请重新读取末尾";return nil;}
-   [file seekToFileOffset:start];data=[file readDataOfLength:(NSUInteger)MIN((unsigned long long)limit,size-start)];[file closeFile];
-  }@catch(NSException *exception){[file closeFile];if(error)*error=@"文件读取失败，请重新列出并读取";return nil;}
-  // Byte cursors remain lossless across UTF-8 page boundaries. A tail/explicit
-  // offset may begin inside a character; skip only its continuation bytes.
-  const unsigned char *bytes=data.bytes;NSUInteger head=0,length=data.length;
-  if(start)while(head<MIN((NSUInteger)3,length)&&(bytes[head]&0xc0)==0x80)head++;
-  NSString *value=nil;NSUInteger used=length-head;
-  for(NSUInteger trim=0;trim<=MIN((NSUInteger)3,length-head);trim++){
-   if(trim&&start+length>=size)break;
-   used=length-head-trim;value=[[NSString alloc]initWithBytes:bytes+head length:used encoding:NSUTF8StringEncoding];if(value)break;
-  }
-  if(!value){if(error)*error=@"该范围不是有效 UTF-8 文本；请选择文本日志";return nil;}
-  unsigned long long next=start+head+used;
-  if(next==start&&next<size){if(error)*error=@"读取范围太小，无法容纳完整 UTF-8 字符；请增大 limit";return nil;}
-  return @{@"path":relative,@"text":value,@"totalBytes":@(size),@"offset":@(start+head),@"bytesRead":@(used),@"next_offset":@(next),@"has_more":@(next<size),@"truncated":@(start+head>0||next<size),@"tail":@([arguments[@"tail"] boolValue]),@"modifiedAt":@([[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate] timeIntervalSince1970])};
+  NSDictionary *value=[operation isEqual:@"sqlite_query"]?[FLEXMCPData querySQLite:path options:arguments error:error]:[FLEXMCPData readFile:path options:arguments error:error];
+  if(!value)return nil;
+  NSMutableDictionary *result=[value mutableCopy];result[@"path"]=relative;return result;
  }
  if ([operation isEqual:@"defaults_keys"]) {
   NSArray *keys=[[NSUserDefaults.standardUserDefaults dictionaryRepresentation].allKeys sortedArrayUsingSelector:@selector(compare:)];return @{@"keys":[keys subarrayWithRange:NSMakeRange(0,MIN(keys.count,100))],@"truncated":@(keys.count>100)};
