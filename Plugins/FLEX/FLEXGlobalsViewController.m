@@ -25,6 +25,7 @@
 #import "FLEXGlobalsSection.h"
 #import "FLEXExplorerViewController.h"
 #import "UIBarButtonItem+FLEX.h"
+#import "FLEXMCPSettingsController.h"
 
 @interface FLEXGlobalsViewController ()
 // 表视图中仅显示的部分；空部分从此数组中清除。
@@ -113,6 +114,16 @@
     dispatch_once(&onceToken, ^{
         NSDictionary<NSNumber *, NSArray<FLEXGlobalsEntry *> *> *rowsBySection = @{
             @(FLEXGlobalsSectionProcessAndEvents) : @[
+                [FLEXGlobalsEntry entryWithNameFuture:^{ return @"FLEX MCP"; }
+                    action:^(__kindof UITableViewController *host) {
+                        if (@available(iOS 12.0, *)) {
+                            [host.navigationController pushViewController:[[FLEXMCPSettingsController alloc] initWithStyle:UITableViewStyleGrouped] animated:YES];
+                        } else {
+                            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"FLEX MCP" message:@"MCP 服务需要 iOS 12 或更新版本" preferredStyle:UIAlertControllerStyleAlert];
+                            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                            [host presentViewController:alert animated:YES completion:nil];
+                        }
+                    }],
                 [FLEXGlobalsEntry entryWithNameFuture:^{ return @"Dylix AI 联动"; }
                     action:^(__kindof UITableViewController *host) {
                         UIWindow *window = FLEXUtility.appKeyWindow;

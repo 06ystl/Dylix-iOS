@@ -1,0 +1,39 @@
+"""Optional interoperability check using the official Python MCP client.
+
+Run: uv run --with 'mcp>=1.12,<2' python scripts/flex-mcp/test_sdk.py
+"""
+import asyncio
+import json
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from test_mcp import MCPTests
+
+
+async def main():
+    MCPTests.setUpClass()
+    fixture = MCPTests()
+    try:
+        with fixture.server(control=True) as config:
+            async with httpx.AsyncClient(headers={'Authorization': 'Bearer ' + config['token']}) as http:
+                async with streamable_http_client(config['url'], http_client=http) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        initialized = await session.initialize()
+                        assert initialized.serverInfo.name == 'FLEX MCP'
+                        tools = await session.list_tools()
+                        assert len(tools.tools) == 11
+                        current = await session.call_tool('flex_current', {})
+                        assert not current.isError
+                        assert json.loads(current.content[0].text)['operation'] == 'current'
+                        image = await session.call_tool('flex_capture_screen', {})
+                        assert image.content[0].type == 'image'
+                        gesture = await session.call_tool('flex_gesture', {'kind': 'tap', 'x': 10, 'y': 20})
+                        assert not gesture.isError
+                        print('Official MCP SDK: initialize, tools/list, read, image and control passed')
+    finally:
+        MCPTests.tearDownClass()
+
+
+if __name__ == '__main__':
+    asyncio.run(main())

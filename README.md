@@ -49,3 +49,7 @@ Dylix 基于 [OpenMinis](https://github.com/OpenMinis/OpenMinis) 开发，并融
 ## 问题反馈
 
 发现问题或有改进想法，请在 [GitHub Issues](https://github.com/yangokok886/Dylix-iOS/issues) 提交。反馈前请移除 API Key、个人文件和其他敏感信息。
+
+## FLEX MCP 扩展
+
+本分支为 `Plugins/FLEX` 增加直接供 MCP 客户端连接的应用内服务，提供截图、界面读取、手势和文字输入。使用方式与验证命令见 [FLEX MCP](Plugins/FLEX/MCP.md)。

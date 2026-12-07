@@ -1,6 +1,6 @@
 PACKAGE_IDENTIFIER = com.pxx917144686.flex
 PACKAGE_NAME = FLEX++
-PACKAGE_VERSION = 1.0.4
+PACKAGE_VERSION = 1.0.4+mcp.1
 PACKAGE_ARCHITECTURE = arm64
 PACKAGE_REVISION = 1
 PACKAGE_SECTION = Tweaks
@@ -10,7 +10,7 @@ PACKAGE_DESCRIPTION = FLEX调试工具
 define Package/com.pxx917144686.flex
   Package: com.pxx917144686.flex
   Name: FLEX++
-  Version: 1.0.4
+  Version: 1.0.4+mcp.1
   Architecture: arm64
   Author: FLEX Team & pxx917144686修改
   Section: Tweaks
@@ -32,8 +32,10 @@ LIBRARY_TYPE = dynamic
 export THEOS_PACKAGE_DIR = $(CURDIR)
 
 # Rootless
-export THEOS_PACKAGE_SCHEME = rootless
+export THEOS_PACKAGE_SCHEME ?= rootless
+ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
 THEOS_PACKAGE_INSTALL_PREFIX = /var/jb
+endif
 
 # 设置路径
 $(LIBRARY_NAME)_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
@@ -50,10 +52,12 @@ $(LIBRARY_NAME)_FILES = $(shell find . \( -name '*.m' -o -name '*.mm' -o -name '
 # Capstone核心文件（只包含ARM/ARM64架构）
 CAPSTONE_CORE = $(shell find x/capstone -maxdepth 1 -name "*.c")
 CAPSTONE_ARCH = $(shell find x/capstone/arch/AArch64 -name "*.c")
-$(LIBRARY_NAME)_FILES += $(CAPSTONE_CORE) $(CAPSTONE_ARCH)
+$(LIBRARY_NAME)_FILES += $(CAPSTONE_CORE) $(CAPSTONE_ARCH) $(abspath ../../DylixAI/ObjC/Remote/DXRemoteHTTP.m)
+$(LIBRARY_NAME)_CFLAGS += -I../../DylixAI/ObjC/Remote
 
 # 必要的框架和库
 $(LIBRARY_NAME)_FRAMEWORKS = Foundation UIKit CoreGraphics CoreFoundation Security
+$(LIBRARY_NAME)_WEAK_FRAMEWORKS = Network
 $(LIBRARY_NAME)_PRIVATE_FRAMEWORKS = 
 
 # 系统库
@@ -61,7 +65,7 @@ $(LIBRARY_NAME)_LIBRARIES = system xml2
 
 # 链接器标志
 $(LIBRARY_NAME)_LDFLAGS += -Wl,-no_warn_inits,-search_paths_first,-headerpad_max_install_names
-$(LIBRARY_NAME)_CFLAGS = -fobjc-arc -include flex_fishhook.h \
+$(LIBRARY_NAME)_CFLAGS += -fobjc-arc -include flex_fishhook.h \
                  -DFLEX_LIVE_OBJECTS_CONTROLLER_IS_VIEW_CONTROLLER=1 \
                  -DFLEX_LIVE_OBJECTS_VIEW_CONTROLLER=FLEXLiveObjectsController \
                  -Wno-unsupported-availability-guard \
@@ -100,4 +104,4 @@ after-stage::
 	@cp ThirdPartyNotices/NOTICE ThirdPartyNotices/DylixTouch-APACHE-2.0.txt "$(THEOS_STAGING_DIR)/usr/share/doc/com.pxx917144686.flex/"
 
 after-package::
-	@cp "$(THEOS_STAGING_DIR)/var/jb/Library/MobileSubstrate/DynamicLibraries/$(LIBRARY_NAME).dylib" "$(THEOS_PACKAGE_DIR)/$(LIBRARY_NAME)-$(PACKAGE_VERSION)-$(PACKAGE_ARCHITECTURE)-rootless.dylib"
+	@cp "$(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/MobileSubstrate/DynamicLibraries/$(LIBRARY_NAME).dylib" "$(THEOS_PACKAGE_DIR)/$(LIBRARY_NAME)-$(PACKAGE_VERSION)-$(PACKAGE_ARCHITECTURE)-$(THEOS_PACKAGE_SCHEME).dylib"

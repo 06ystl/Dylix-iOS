@@ -1,7 +1,7 @@
 Package: com.pxx917144686.flex
 Name: FLEX++
 Maintainer: pxx917144686
-Version: 1.0.4
+Version: 1.0.4+mcp.1
 Architecture: iphoneos-arm64
 Description: FLEX调试
 Author: FLEX Team & pxx917144686修改
